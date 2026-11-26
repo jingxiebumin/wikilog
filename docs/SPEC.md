@@ -4,12 +4,12 @@
 
 ## 当前交互需求（2026-11-17）
 
-产品负责人重新确认了公开页面呈现、文章管理和手工 Wiki 流程。当前可执行细节以 [`.scratch/personal-tech-blog/spec.md`](../.scratch/personal-tech-blog/spec.md) 及 Issues 02、05、10、11 为准；本节和对应 ADR 已同步。本文其余尚未逐条迁移的实现清单/旧数据模型描述只可作为已有实现背景，若与上述当前规格冲突，不得据其实现旧交互。
+产品负责人重新确认了公开页面呈现、文章管理和手工 Wiki 流程。当前可执行细节以本节、[ADR-0008](./adr/0008-rich-text-article-authoring.md) 及 Issues 02、05、10、11 为准；本文其余尚未逐条迁移的实现清单/旧数据模型描述只可作为已有实现背景，若与上述当前规格冲突，不得据其实现旧交互。
 
 - 前台导航使用“首页”“标签”“知识图谱”“关于”；首页含“全部”及主分类 Tab，分类文章切换在首页完成。文章列表一行一篇、接近底部预加载；所有前台页面下滚后提供一键置顶按钮。搜索、收藏、登录和个人中心保留既有操作流程，只统一视觉样式。
-- 文章由管理员在对话框填写配置并上传 `.md`；系统数字 ID 作为稳定访问标识，ID 长度/生成策略待定。新建默认下架；仅下架文章可编辑；编辑可以不替换文件，上传的替换文件只在保存成功后生效，旧正文不保留。文章只有上架/下架/删除状态，不设内容版本发布流程。
+- 文章由管理员在对话框填写配置并使用富文本编辑器维护正文；正文以项目自有结构化 JSON 保存，系统数字 ID 作为稳定访问标识，ID 长度/生成策略待定。新建默认下架；仅下架文章可编辑；编辑过程中只保存在浏览器，点击保存成功后才替换当前正文。文章只有上架/下架/删除状态，不设内容版本发布流程。
 - 文章后台为带标题、分类、标签、文章日期、创建时间、上下架状态和末列操作的表格；默认创建时间倒序，每页默认 10 条，可切换页数，并按分类、状态和标题包含关键词筛选。上架、下架、删除需二次确认；预览新标签展示已保存正文和元数据并标记预览模式。
-- 分类和标签由管理员在系统设置手工维护；文章每篇一个分类、最多两个标签。摘要可选，为空时从 Markdown 正文首个有效段落去格式并截取最多 120 字。正文外链图片目前只接受 HTTPS；封面配置方式待定。
+- 分类和标签由管理员在系统设置手工维护；文章每篇一个分类、最多两个标签。摘要可选，为空时从富文本正文首个有效段落去格式并截取最多 120 字。正文图片支持粘贴上传到服务器目录或使用 HTTPS 外链；封面配置方式待定。
 - Wiki 由管理员手工维护，系统 AI 当前关闭。公开图谱只显示已发布页面关系，节点进入页面详情；页面至少有一篇有效已发布文章来源，来源和相关 Wiki 页面关系分别为多对多，关系双向，孤立节点允许。每页最多一份覆盖式待发布草稿，公开页面在发布前保持不变；预览详情和关联，不预览整图；不留旧 Wiki 正文版本。AI 生成启用方式仍待讨论。
 - 后台不引入第三方 UI 库；常用表单、提示、对话框、确认框和分页使用项目内统一样式。
 
@@ -19,7 +19,7 @@
 
 交付一个面向中国大陆读者的个人技术博客。匿名访客可以浏览上架文章、主分类、标签、搜索结果和知识图谱。唯一管理员（负责人本人）通过受保护的管理区维护读者账号、文章和站点设置；其他身份不能执行这些管理操作。目标公网形态为 IP/HTTP，不申请域名、不做备案、不配置 HTTPS。公开注册只创建 reader；reader 与已初始化的 admin 登录后均可收藏文章。系统 AI（包括问答）当前保持关闭。账号不依赖邮件服务。
 
-已保存文章的服务器端 Markdown 源文和后台配置是权威内容；渲染后的结构化正文用于展示和检索。文章上下架控制公开可见性，文章正文不另设版本发布流程。文章原文始终优先于问答索引或模型输出。
+已保存文章的服务器端结构化富文本和后台配置是权威内容；规范化纯文本用于搜索、摘要、阅读时长和问答检索。文章上下架控制公开可见性，文章正文不另设版本发布流程。文章原文始终优先于问答索引或模型输出。
 
 本项目与旧私有 RAG 项目使用独立仓库和数据环境，不迁移旧文档、用户、会话或索引。首版技术形态为 TypeScript、Next.js App Router 和 PostgreSQL；项目使用已购买的华为云 Flexus L 单机及自管 PostgreSQL。负责人已决定不使用、不验证 CloudBase，不申请域名、不做备案、不配置 HTTPS，且之后不再考虑这些事项。
 
@@ -28,7 +28,7 @@
 | 能力 | 实施范围 | 启用条件 |
 | --- | --- | --- |
 | 公开博客 | 首页、文章、标签、搜索、关于/联系和知识图谱；只展示上架文章与已发布 Wiki 页面 | 目标为公网 IP/HTTP；完成 Issue 01/08 适用的网络和公开边界验收。本地开发不受运行环境阻塞 |
-| 文章管理 | 管理员上传 Markdown、编辑配置、预览及上架/下架/删除 | 每项操作服务端验证管理员身份、限速、审计和输入 |
+| 文章管理 | 管理员使用富文本编辑器维护正文、编辑配置、预览及上架/下架/删除 | 每项操作服务端验证管理员身份、限速、审计和输入 |
 | 读者账号 | 邮箱密码注册/登录、个人中心资料和密码管理、管理员创建/编辑/重置密码/软删除与恢复 | 账号实现、限速、服务端授权和发布验收通过；头像另须通过华为云服务器私有持久目录写入、本人鉴权读取、非本人拒绝读取和 Web 容器重建验证。头像不做备份或恢复演练，负责人接受系统盘故障导致头像丢失 |
 | 收藏 | 所有 active 登录用户（reader/admin）添加、查看、移除自己的收藏 | 账号和文章管理可用；按用户 ID 隔离数据 |
 | 管理员问答 | 仅管理员可用的未来能力；当前关闭 | 负责人另行确认启用方式，并完成 DeepSeek API 数据政策、配额、错误处理和来源校验验收 |
@@ -39,8 +39,8 @@
 ### 1.3 非目标（Out of Scope）
 
 - 迁移或复用旧 RAG 项目的文档、用户、会话、向量索引或问答数据。
-- 首版文章评论、任意文件格式导入、富文本编辑器、读者投稿或自助内容管理。
-- 上传 Markdown 中执行脚本、任意组件、原始 HTML 或动态代码；不得使用 `eval` 或动态导入运行上传内容。
+- 首版文章评论、任意文件格式导入、读者投稿或自助内容管理。
+- 富文本中执行脚本、任意组件、原始 HTML 或动态代码；不得使用 `eval` 或动态导入运行文章内容。
 - 读者自行注册为管理员、客户端修改角色、用户自助管理模型凭据。
 - 首版接入 DeepSeek 以外的模型供应商；管理员只能在服务端预先配置和验证过的 DeepSeek 文本模型中选择。
 - 复用 `llm_wiki` 桌面应用作为线上运行依赖；它只作为知识组织方式的参考。
@@ -74,11 +74,11 @@
 | `app/layout.tsx`、`components/site-navigation.tsx`、`components/site-shell.tsx` | 显示新导航标签、经服务端会话驱动的头像菜单和在全部前台页面可用的回顶按钮 |
 | `components/article-body.tsx`、`lib/content.ts` | 定义和安全渲染允许的结构化正文节点；保留 fixture 与搜索行为用于本地预览和回归 |
 | `lib/db.ts`、`lib/content-repository.ts`、`lib/public-content.ts` | 保持服务端 PostgreSQL 连接池和公开查询边界；读取当前上架文章正文及引用所需字段 |
-| `db/migrations/0003_*.sql` 及后续迁移 | 为 Markdown 源文、读者令牌/会话、收藏和问答等增加兼容迁移；每个变更独立迁移并可重复通过迁移器应用 |
+| `db/migrations/0003_*.sql` 及后续迁移 | 为文章正文、读者令牌/会话、收藏和问答等增加兼容迁移；每个变更独立迁移并可重复通过迁移器应用 |
 | `scripts/migrate.ts`、`scripts/seed.ts` | 纳入新迁移及仅供本地使用的示例；种子不得重置或覆盖线上内容，也不得创建可用生产管理员/真实用户 |
 | `lib/auth/**`（新） | 密码哈希、会话、注册/登录、个人资料与头像授权、管理员初始密码/重置、读者软删除/恢复及权限校验 |
 | `lib/storage/**`（新） | 服务端存储适配与失败映射；头像适配已购华为云服务器私有持久目录，文章图片继续依 Issue 01/05 确认 |
-| `lib/articles/**` | 受限 Markdown 解析、文章配置、新标签页预览、上下架/删除和管理员写权限；依 Issue 05 迁移既有版本结构 |
+| `lib/articles/**` | 富文本正文校验与安全渲染、文章配置、图片存储、新标签页预览、上下架/删除和管理员写权限；依 Issue 05 迁移既有版本结构 |
 | `lib/favorites/**`（新） | 收藏创建、列表、删除及用户所有权检查 |
 | `lib/qa/**`、`lib/ai/**`（新） | Wiki 优先检索、少量原文片段兜底、DeepSeek 服务端适配、回答来源校验、会话、成功回答配额和 token 用量记录 |
 | `lib/wiki/**` | 手工主题页、有效来源文章、多对多双向页面关系、单份覆盖式草稿、合并跳转和公开图谱查询；AI 生成保持关闭 |
@@ -96,7 +96,7 @@
 | `users` | `id`、`email`、`display_name`、`password_hash`、`role(reader/admin)`、`status(active/disabled)`，并扩展可选手机号、性别、个人介绍、头像资源引用和删除原因；管理员新建读者在首次设置昵称前允许 `display_name` 为空。邮箱仅对未软删除账号保持大小写不敏感唯一；仅作登录名和人工联系字段。用户行保留 `created_at/created_by`、`updated_at/updated_by` 和软删除 `del_flag`。确认密码不存储；公开注册固定 `reader`。0001 中的 `pending` 和 `email_verified_at` 是待 Issue 04 迁移清理的旧字段，不再表示业务状态。管理员账号管理不提供启用/停用功能；`del_flag` 为真时账号软删除，不物理删除用户或关联数据。 |
 | `categories` | 系统设置维护的受控分类；文章唯一选择一个，用于首页分类 Tab |
 | `tags` | 系统设置维护的受控标签；每篇文章最多选择两个，可跨越分类 |
-| `articles` | 稳定数字 ID、后台配置、当前 Markdown 源文及上下架/删除状态；文章不保留旧正文版本。ID 长度和生成方案待定 |
+| `articles` | 稳定数字 ID、后台配置、当前结构化富文本及上下架/删除状态；文章不保留旧正文版本。ID 长度和生成方案待定 |
 | 文章与标签关系 | 当前文章与至多两个受控标签关联；内容替换不创建文章版本快照 |
 
 #### 需新增的逻辑数据及 schema 扩展
@@ -105,7 +105,7 @@
 
 | 表/扩展 | 必需字段与不变量 |
 | --- | --- |
-| 文章内容存储 | 保存当前 `.md` 源文与解析结果；重新上传在整体保存成功后替换当前正文，不保留旧正文。正文图片当前支持 HTTPS 外链 |
+| 文章内容存储 | 保存当前结构化富文本和规范化纯文本；保存成功后替换当前正文，不保留旧正文。图片支持粘贴上传到服务器目录或 HTTPS 外链，并按文章公开状态控制本站图片访问 |
 | `reader_sessions` | 用户 ID、仅哈希后的随机会话 token、过期/撤销时间、创建时间；token 只通过安全、HttpOnly、SameSite Cookie 传递 |
 | 已有密码重置记录 | `admin_password_resets` 是既有实现表；本次新建的账号管理流程不新增逐次操作日志，也不再向该表写入操作记录。是否清理既有历史行不属于本需求。密码状态在 `users` 行更新；密码仅保存哈希。固定初始/重置密码为 `123456`，首次登录必须修改 |
 | `favorites` | `user_id`、稳定 `article_id`、收藏时间；`(user_id, article_id)` 唯一。文章软下架时隐藏但不删除关系，账号删除清理用户关系 |
@@ -180,7 +180,7 @@ type SearchResult = {
 | `login(input: { email: string; password: string }): Promise<SessionCookieData>`、`logout(sessionId: string): Promise<void>`、`changePassword(userId: string, input: { currentPassword: string; newPassword: string; confirmPassword: string }): Promise<void>` | 验证活跃账号；建立/撤销会话；改密验证旧密码并清除首次改密状态 | 通用凭据错误；按账号、邮箱和来源 IP 限速；普通改密保留当前浏览器会话并撤销其他会话 |
 | `deleteAccount(userId: string, input: { currentPassword: string; confirm: true }): Promise<void>` | 读者自助删除账号入口当前停用 | 页面与 API 均不可用；管理员通过上述软删除操作维护读者账号 |
 | `lib/auth/authorization.ts`: `requireReader(): Promise<SessionUser>`、`requireAdmin(): Promise<SessionUser>`、`requireAuthenticatedUser(): Promise<SessionUser>`、`requireOwner(userId: string, resourceOwnerId: string): void` | 从服务端会话取得可信身份并检查角色/所有权 | 不得接受客户端角色作为判权依据；匿名或 reader 访问 `/admin` 页面及管理 API 时统一映射为 404，普通账户页面仍按登录边界处理 |
-| `lib/articles/service.ts`: `createArticle(input: ArticleFormInput, actorId: string)`、`updateHiddenArticle(id: string, input: ArticleFormInput, actorId: string)` | 校验文章配置和受限 Markdown；新文章默认下架；仅可更新下架文章，文件可省略以保留现有正文 | 非管理员拒绝；新文件仅在整体保存成功后替换；不创建可发布的文章草稿版本 |
+| `lib/articles/service.ts`: `createArticle(input: ArticleFormInput, actorId: string)`、`updateHiddenArticle(id: string, input: ArticleFormInput, actorId: string)` | 校验文章配置和受控富文本；新文章默认下架；仅可更新下架文章 | 非管理员拒绝；保存成功后替换正文；不创建可发布的文章草稿版本 |
 | `setArticleVisibility(id: string, action: "show" | "hide" | "delete", actorId: string)`、`getAdminPreview(id: string, actorId: string)` | 通过上下架状态控制公开读取；管理员预览已保存内容和元数据 | 仅管理员；上下架与删除需显式确认；已删除文章在后台列表隐藏，无恢复操作；删除物理清理语义待定 |
 | `lib/favorites/service.ts`: `addFavorite(userId: string, articleSlug: string): Promise<void>`、`listFavorites(userId: string): Promise<PublicArticle[]>`、`removeFavorite(userId: string, articleSlug: string): Promise<void>` | active reader/admin 管理自己的收藏；列表按最近收藏时间倒序，只列当前公开文章 | 唯一约束处理并发重复收藏；不存在/下架文章不暴露私有信息；会话所有权来自服务端 |
 | `lib/qa/service.ts`: `createQaSession(adminId: string): Promise<{ sessionId: string }>`、`askQuestion(...)` | 仅 active admin 可调用；校验问题与会话所有权；问题最多 2,000 个字符；先检索可用 Wiki 页面，原文兜底只取少量相关片段，不得全量发送文章；模型只能返回服务端提供的来源 ID；输出约 800 个中文字内 | 每名管理员每日最多 5 个成功回答；拒答、供应商错误、超时不计次；60 秒超时且不自动重试；无每分钟限流或每日已提交调用上限；同一会话按提交顺序处理 |
@@ -190,12 +190,12 @@ type SearchResult = {
 
 具体 HTTP 路由、表单动作和对象存储 SDK 由实现阶段按仓库约定确定；无论传输形式如何，必须调用上述受测领域边界，不可在组件中直接执行权限敏感 SQL。
 
-### 2.5 搜索、Markdown 与安全行为
+### 2.5 搜索、富文本与安全行为
 
 - 当前搜索行为是契约：匹配上架文章标题和正文；中文按连续子串匹配，英文不区分大小写；标题匹配排在正文匹配前，同类结果按文章日期倒序；正文摘要截取命中附近文本。
-- 文章配置由管理表单维护，不从 Markdown frontmatter 读取。标题、分类和 `.md` 文件为必填；摘要可选；文章日期默认当天；一个分类、最多两个标签。摘要为空时从首个有效正文段落去格式后截取 120 字。
-- Markdown 解析器只把白名单语法转换成安全结构化节点；拒绝脚本、未经清理的 HTML、危险链接协议和路径穿越。正文外链图片只允许 HTTPS；本期不单独上传正文图片。
-- 保存的 Markdown 源文和解析结果一并保留为当前内容；替换文件仅在整体提交成功后生效。管理员预览只展示已保存内容且明确标记预览模式。
+- 文章配置由管理表单维护，不从正文内容读取。标题、分类和富文本正文为必填；摘要可选；文章日期默认当天；一个分类、最多两个标签。摘要为空时从首个有效正文段落去格式后截取 120 字。
+- 富文本只允许明确的节点和属性；拒绝脚本、任意 HTML、动态组件、危险链接协议和不受控样式。外部图片只允许 HTTPS；剪贴板图片上传到服务器目录并与文章关联。
+- 保存成功后替换当前结构化正文；取消或保存失败时删除本次上传的图片，保存成功后清理不再引用的旧图片。管理员预览只展示已保存内容且明确标记预览模式；编辑器关闭、刷新或离开页面时提示未保存修改。
 - 账号注册、登录、管理员密码重置和上传端点须有限速、输入校验和通用错误响应。HTTP-only、Secure（生产）、SameSite Cookie；CSRF 防护按所用传输方式落实。
 - 服务端日志脱敏：不得记录密码、临时密码、会话 cookie、API Key 或完整敏感问答内容。上传/模型失败应安全降级，不能向读者展示数据库、对象存储或供应商内部信息。
 
@@ -225,7 +225,7 @@ type SearchResult = {
 - [x] 实现管理员 `/admin` 公共布局、账号管理与服务端 404 权限边界；本地路由和 API 已实现，读者管理写 API 的匿名/reader 404 与限速、输入校验测试见 Issue 11；所有管理子页面尚未逐一进行目标环境角色验收。
 - [x] 实现读者创建/编辑/密码重置/软删除/恢复流程；管理员授权、账号/IP 限速、输入校验、邮箱冲突、`users` 审计字段及会话撤销有本地验收。只保留用户表元数据，不记逐次操作日志；线上账号开放仍未验收。
 - [x] 停用读者自助删除页面及 API；页面与端点返回 404。关联账号只能通过管理员软删除保留。
-- [ ] 完成受限 Markdown 解析和文章当前内容存储；验收细节见 Issue 05。
+- [ ] 完成受控富文本校验、文章当前内容存储和图片生命周期；验收细节见 ADR-0008 与 Issue 05 的后续调整。
 - [ ] 将文章表格、配置对话框、独立预览页、上下架与系统设置接入管理员工作台；验证：符合 Issue 05/11 的当前规则，运行 `npm test`、`npm run typecheck`。AI 生成与问答保持关闭，启用流程待确认。
 
 ### C. 收藏
@@ -272,7 +272,8 @@ type SearchResult = {
 - [ADR-0001：独立博客仓库与 MDX 内容源](./adr/0001-separate-blog-repository-and-mdx.md)（独立仓库和旧 RAG 数据隔离仍有效；内容入口由 ADR-0004 更新）。
 - [ADR-0002：CloudBase PostgreSQL 试点与费用核算](./adr/0002-cloudbase-postgresql-pilot.md)。
 - [ADR-0003：Wiki 页面与管理员问答](./adr/0003-validate-llm-wiki-before-adoption.md)。
-- [ADR-0004：文章正文由管理员上传 Markdown 维护](./adr/0004-admin-uploaded-mdx-articles.md)。
+- [ADR-0004：文章正文由管理员上传 Markdown 维护](./adr/0004-admin-uploaded-mdx-articles.md)（已由 ADR-0008 取代）。
+- [ADR-0008：文章使用富文本编辑器维护](./adr/0008-rich-text-article-authoring.md)。
 - [ADR-0005：密码账号不依赖邮件服务](./adr/0005-password-accounts-with-email-links.md)。
 - [ADR-0006：公网 IP/HTTP 与角色功能边界](./adr/0006-ip-http-and-role-feature-boundaries.md)。
 - [ADR-0007：头像存放在华为云服务器私有持久目录](./adr/0007-private-avatar-storage-on-huawei-server.md)。
