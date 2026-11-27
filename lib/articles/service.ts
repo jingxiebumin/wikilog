@@ -1,11 +1,12 @@
 import "server-only";
 import type { Session } from "@/lib/auth/types";
 import { AuthError } from "@/lib/auth/errors";
-import { ArticleSourceError, parseArticleForm } from "./parser";
-import { findArticleImageAccess } from "./repository";
+import { projectRichText, validateRichTextDocument } from "./rich-text";
+import { findArticleImageAccess, forgetOwnedArticleImageUploads } from "./repository";
 import { findCurrentArticle, getArticleCategories, getArticleFormOptions, listAdminArticles, listCurrentArticles, saveCurrentArticle, setArticleVisibility, type ArticleListOptions } from "./repository";
 import { enforceAdminManageRateLimit } from "@/lib/auth/admin-manage-rate-limit";
 import type { RequestMeta } from "@/lib/auth/types";
+import { removeOrQueueArticleImages } from "./image-storage";
 
 const requireAdmin = (actor: Session) => {
   if (actor.role !== "admin" || actor.status !== "active") throw new AuthError("FORBIDDEN", "没有访问权限。");
@@ -33,24 +34,40 @@ export async function adminCurrentArticle(actor: Session, id: string) {
 
 export async function adminSaveCurrentArticle(actor: Session, input: {
   id?: string; title: string; summary?: string; category: string; tags?: string[]; publishedAt: string;
-  source?: string; sourceFilename?: string; meta?: RequestMeta;
+  content: unknown; temporaryImageKeys?: string[]; meta?: RequestMeta;
 }) {
   requireAdmin(actor);
-  await enforceAdminManageRateLimit(`article:${input.id ?? "create"}`, input.meta?.ip ?? "unknown");
-  if (input.id && input.source === undefined) {
-    const existing = await findCurrentArticle(input.id);
-    if (!existing) throw new AuthError("NOT_FOUND", "文章不存在。");
-    input = { ...input, source: existing.sourceMdx, sourceFilename: existing.sourceFilename };
-  }
-  if (!input.source || !input.sourceFilename) throw new AuthError("INVALID_INPUT", "请选择 Markdown 正文文件。");
+  let cleanupKeys = [...new Set(input.temporaryImageKeys ?? [])];
   try {
+    await enforceAdminManageRateLimit(`article:${input.id ?? "create"}`, input.meta?.ip ?? "unknown");
     const categories = await getArticleCategories();
-    const parsed = parseArticleForm(input.source, input, categories);
-    return await saveCurrentArticle({ ...parsed, sourceMdx: input.source, sourceFilename: input.sourceFilename, articleId: input.id }, actor.id);
+    const content = validateRichTextDocument(input.content);
+    const projection = projectRichText(content);
+    cleanupKeys = [...new Set([...cleanupKeys, ...projection.managedImageKeys])];
+    const title = input.title.trim();
+    const category = input.category.trim();
+    const tags = [...new Set((input.tags ?? []).map((tag) => tag.trim()).filter(Boolean))];
+    if (!title || title.length > 160) throw new AuthError("INVALID_INPUT", "标题不能为空且不能超过 160 个字符。");
+    if (!categories.includes(category)) throw new AuthError("INVALID_INPUT", "category 不在受控分类列表中。");
+    if (tags.length > 2 || tags.some((tag) => !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tag))) throw new AuthError("INVALID_INPUT", "标签最多选择两个且必须来自受控列表。");
+    const date = new Date(`${input.publishedAt.trim()}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.publishedAt.trim()) || Number.isNaN(date.valueOf()) || date.toISOString().slice(0, 10) !== input.publishedAt.trim()) throw new AuthError("INVALID_INPUT", "文章日期必须是 YYYY-MM-DD 日期。");
+    const suppliedSummary = (input.summary ?? "").trim();
+    if (suppliedSummary.length > 500) throw new AuthError("INVALID_INPUT", "摘要不能超过 500 个字符。");
+    const summary = suppliedSummary || projection.summary;
+    const saved = await saveCurrentArticle({ slug: "", title, summary, publishedAt: input.publishedAt.trim(), category, tags, content, contentText: projection.text, readMinutes: projection.readMinutes, cover: "content", sourceMdx: "", sourceFilename: "", articleId: input.id, managedImageKeys: projection.managedImageKeys }, actor.id);
+    await removeOrQueueArticleImages(saved.removedImageKeys);
+    return saved.articleId;
   } catch (error) {
-    if (error instanceof ArticleSourceError) throw new AuthError("INVALID_INPUT", error.message);
+    if (cleanupKeys.length) await discardNewRichTextImages(cleanupKeys, actor.id);
+    if (error instanceof Error && error.name === "RichTextValidationError") throw new AuthError("INVALID_INPUT", error.message);
     throw error;
   }
+}
+
+export async function discardNewRichTextImages(keys: string[], actorId: string): Promise<void> {
+  const ownedKeys = await forgetOwnedArticleImageUploads(keys, actorId);
+  await removeOrQueueArticleImages(ownedKeys);
 }
 
 export async function canReadArticleImage(storageKey: string, isAdmin: boolean): Promise<boolean> {

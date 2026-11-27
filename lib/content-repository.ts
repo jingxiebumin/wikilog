@@ -2,6 +2,7 @@ import "server-only";
 import type { QueryResultRow } from "pg";
 import { pool } from "@/lib/db";
 import { getArticleText, type Article, type Category, type SearchResult } from "@/lib/content";
+import { validateRichTextDocument, type RichTextDocument } from "@/lib/articles/rich-text";
 
 type ArticleRow = QueryResultRow & {
   slug: string;
@@ -58,6 +59,11 @@ const groupByArticle = `
   ORDER BY v.published_at DESC, v.created_at DESC
 `;
 
+const safeArticleContent = (value: ArticleRow["content"]): Article["body"] => {
+  if (Array.isArray(value)) return value;
+  return validateRichTextDocument(value) as RichTextDocument;
+};
+
 const mapArticle = (row: ArticleRow): Article => ({
   slug: row.slug,
   title: row.title,
@@ -69,7 +75,7 @@ const mapArticle = (row: ArticleRow): Article => ({
   tags: row.tags,
   readMinutes: row.read_minutes,
   cover: row.cover,
-  body: row.content,
+  body: safeArticleContent(row.content),
   favoriteCount: row.favorite_count ?? 0,
 });
 

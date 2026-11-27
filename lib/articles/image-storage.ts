@@ -141,3 +141,8 @@ export async function removeArticleImage(key: string): Promise<void> {
     if (!(typeof error === "object" && error !== null && "code" in error && (error as { code?: string }).code === "ENOENT")) throw error;
   }
 }
+
+export function articleImageKeyFromUrl(value: string): string | undefined {
+  const match = /^\/api\/article-images\/([A-Za-z0-9._-]+)$/.exec(value);
+  return match?.[1];
+}

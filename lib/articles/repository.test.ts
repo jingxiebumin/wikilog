@@ -15,7 +15,7 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
-import { findArticleImageAccess, listCurrentArticles, publishArticleVersion, saveArticleDraft, saveCurrentArticle, setArticleVisibility } from "./repository";
+import { findArticleImageAccess, listCurrentArticles, publishArticleVersion, recordArticleImageUpload, saveArticleDraft, saveCurrentArticle, setArticleVisibility } from "./repository";
 import type { ParsedArticle } from "./parser";
 
 const parsed = (title: string): ParsedArticle => ({
@@ -41,7 +41,7 @@ describe("article version repository", () => {
     for (const file of [
       "0001_initial.sql", "0002_audit_fields.sql", "0003_reader_accounts.sql", "0004_article_sources.sql",
       "0005_favorites.sql", "0006_reader_status_audit.sql", "0007_reader_profile_audit.sql",
-      "0008_personal_center.sql", "0009_article_images.sql", "0010_qa.sql", "0011_wiki.sql", "0012_wiki_generation.sql", "0014_current_article_management.sql",
+      "0008_personal_center.sql", "0009_article_images.sql", "0010_qa.sql", "0011_wiki.sql", "0012_wiki_generation.sql", "0014_current_article_management.sql", "0015_wiki_single_draft.sql", "0016_rich_text_article_assets.sql",
     ]) {
       await database.exec(await readFile(path.join(process.cwd(), "db/migrations", file), "utf8"));
     }
@@ -132,9 +132,10 @@ describe("article version repository", () => {
 
   it("creates an article from separate form metadata and Markdown, hidden by default with string public id", async () => {
     await database.query("INSERT INTO tags (slug, name, created_by, updated_by) VALUES ('release', 'Release', $1, $1)", [adminId]);
-    const id = await saveCurrentArticle({
+    const saved = await saveCurrentArticle({
       ...parsed("A title"), slug: "", summary: "derived summary", sourceMdx: "## Heading\n\nMarkdown body", sourceFilename: "note.md",
     }, adminId);
+    const id = saved.articleId;
     expect(id).toMatch(/^\d+$/);
     const stored = await database.query<{ slug: string; public_id: string; hidden: boolean; title: string; source_mdx: string; source_filename: string }>(`
       SELECT a.slug, a.public_id, a.archived_at IS NOT NULL AS hidden, v.title, v.source_mdx, v.source_filename
@@ -145,7 +146,7 @@ describe("article version repository", () => {
 
   it("replaces saved Markdown and metadata in place only for a hidden article", async () => {
     await database.query("INSERT INTO tags (slug, name, created_by, updated_by) VALUES ('release', 'Release', $1, $1)", [adminId]);
-    const id = await saveCurrentArticle({ ...parsed("Original"), slug: "", sourceMdx: "Original body", sourceFilename: "original.md" }, adminId);
+    const id = (await saveCurrentArticle({ ...parsed("Original"), slug: "", sourceMdx: "Original body", sourceFilename: "original.md" }, adminId)).articleId;
     await saveCurrentArticle({ ...parsed("Updated"), slug: "", articleId: id, sourceMdx: "Updated body", sourceFilename: "updated.md" }, adminId);
     const saved = await database.query<{ count: number; title: string; source_mdx: string; source_filename: string }>(`
       SELECT count(*)::int AS count, max(v.title) AS title, max(v.source_mdx) AS source_mdx, max(v.source_filename) AS source_filename
@@ -154,7 +155,7 @@ describe("article version repository", () => {
     expect(saved.rows[0]).toEqual({ count: 1, title: "Updated", source_mdx: "Updated body", source_filename: "updated.md" });
     await setArticleVisibility(id, "delete", adminId);
     await expect(saveCurrentArticle({ ...parsed("Deleted"), slug: "", articleId: id, sourceMdx: "body", sourceFilename: "x.md" }, adminId)).rejects.toThrow("文章已删除");
-    const visibleId = await saveCurrentArticle({ ...parsed("Visible"), slug: "", sourceMdx: "visible", sourceFilename: "visible.md" }, adminId);
+    const visibleId = (await saveCurrentArticle({ ...parsed("Visible"), slug: "", sourceMdx: "visible", sourceFilename: "visible.md" }, adminId)).articleId;
     await setArticleVisibility(visibleId, "restore", adminId);
     await expect(saveCurrentArticle({ ...parsed("No longer editable"), slug: "", articleId: visibleId, sourceMdx: "body", sourceFilename: "x.md" }, adminId)).rejects.toThrow("只有下架文章可以编辑");
   });
@@ -162,13 +163,47 @@ describe("article version repository", () => {
   it("filters and paginates current articles by controlled category, status and title", async () => {
     await database.query("INSERT INTO categories (slug, name, created_by, updated_by) VALUES ('systems', 'Systems', $1, $1)", [adminId]);
     await database.query("INSERT INTO tags (slug, name, created_by, updated_by) VALUES ('release', 'Release', $1, $1)", [adminId]);
-    const first = await saveCurrentArticle({ ...parsed("First note"), slug: "", sourceMdx: "First body", sourceFilename: "first.md" }, adminId);
-    const second = await saveCurrentArticle({ ...parsed("Second note"), slug: "", category: "systems", sourceMdx: "Second body", sourceFilename: "second.md" }, adminId);
+    const first = (await saveCurrentArticle({ ...parsed("First note"), slug: "", sourceMdx: "First body", sourceFilename: "first.md" }, adminId)).articleId;
+    const second = (await saveCurrentArticle({ ...parsed("Second note"), slug: "", category: "systems", sourceMdx: "Second body", sourceFilename: "second.md" }, adminId)).articleId;
     await setArticleVisibility(second, "restore", adminId);
     const page = await listCurrentArticles({ category: "engineering", status: "hidden", search: "First", page: 1, pageSize: 1 });
     expect(page.total).toBe(1);
     expect(page.articles.map(({ id, title }) => ({ id, title }))).toEqual([{ id: first, title: "First note" }]);
     const empty = await listCurrentArticles({ category: "systems", status: "hidden", search: "First" });
     expect(empty.total).toBe(0);
+  });
+
+  it("associates authorized uploaded images, preserves existing references, and reports replaced files for cleanup", async () => {
+    const firstKey = "11111111-1111-4111-8111-111111111111.png";
+    const secondKey = "22222222-2222-4222-8222-222222222222.png";
+    await recordArticleImageUpload(firstKey, adminId);
+    const input = (title: string, key: string) => ({
+      ...parsed(title), slug: "", tags: [], content: { version: 1 as const, blocks: [{ type: "paragraph" as const, content: [{ type: "text" as const, text: title }] }, { type: "image" as const, source: { kind: "managed" as const, key }, alt: "diagram" }] },
+      contentText: `${title} diagram`, managedImageKeys: [key],
+    });
+    const created = await saveCurrentArticle(input("Image article", firstKey), adminId);
+    expect(created.removedImageKeys).toEqual([]);
+    expect(await findArticleImageAccess(firstKey)).toEqual({ published: false });
+    const stored = await database.query<{ count: number }>("SELECT count(*)::int AS count FROM article_version_assets");
+    expect(stored.rows[0].count).toBe(1);
+
+    await setArticleVisibility(created.articleId, "restore", adminId);
+    expect(await findArticleImageAccess(firstKey)).toEqual({ published: true });
+    await setArticleVisibility(created.articleId, "hide", adminId);
+    expect(await findArticleImageAccess(firstKey)).toEqual({ published: false });
+
+    await recordArticleImageUpload(secondKey, adminId);
+    const updated = await saveCurrentArticle({ ...input("Image article updated", secondKey), articleId: created.articleId }, adminId);
+    expect(updated.removedImageKeys).toEqual([firstKey]);
+    await expect(findArticleImageAccess(firstKey)).resolves.toBeUndefined();
+    await expect(findArticleImageAccess(secondKey)).resolves.toEqual({ published: false });
+  });
+
+  it("rejects a managed image that is neither uploaded by the editor nor attached to the article", async () => {
+    const article = await saveCurrentArticle({ ...parsed("Image article"), slug: "", tags: [] }, adminId);
+    await expect(saveCurrentArticle({
+      ...parsed("Forged image"), slug: "", tags: [], articleId: article.articleId, managedImageKeys: ["33333333-3333-4333-8333-333333333333.png"],
+      content: { version: 1, blocks: [{ type: "paragraph", content: [{ type: "text", text: "forged" }] }] },
+    }, adminId)).rejects.toThrow("未授权的站内图片");
   });
 });

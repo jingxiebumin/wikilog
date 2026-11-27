@@ -12,6 +12,8 @@ export type ArticleBlock =
   | { type: "code"; language: string; code: string }
   | { type: "image"; src: string; alt: string };
 
+export type ArticleContent = ArticleBlock[] | import("@/lib/articles/rich-text").RichTextDocument;
+
 export type Article = {
   slug: string;
   title: string;
@@ -23,7 +25,7 @@ export type Article = {
   tags: string[];
   readMinutes: number;
   cover: "boundary" | "search" | "content" | "budget" | "database";
-  body: ArticleBlock[];
+  body: ArticleContent;
   favoriteCount?: number;
 };
 
@@ -270,14 +272,21 @@ export const getTagArticles = (slug: string) =>
   publishedArticles().filter((article) => article.tags.includes(slug));
 
 export const getArticleText = (article: Article) =>
-  article.body
-    .map((block) => {
+  Array.isArray(article.body)
+    ? article.body.map((block) => {
       if (block.type === "list") return block.items.join(" ");
       if (block.type === "code") return block.code;
       if (block.type === "image") return block.alt;
       return block.text;
-    })
-    .join(" ");
+    }).join(" ")
+    : article.body.blocks.map((block) => {
+      if (block.type === "bulletList" || block.type === "orderedList") return block.items.map((item) => item.content.map((inline) => inline.text).join("")).join(" ");
+      if (block.type === "codeBlock") return block.code;
+      if (block.type === "image") return [block.alt, block.caption].filter(Boolean).join(" ");
+      if (block.type === "blockquote") return block.content.map((nested) => nested.type === "paragraph" || nested.type === "heading" ? nested.content.map((inline) => inline.text).join("") : "").join(" ");
+      if (block.type === "paragraph" || block.type === "heading") return block.content.map((inline) => inline.text).join("");
+      return "";
+    }).join(" ");
 
 const makeSnippet = (text: string, query: string, index: number) => {
   const start = Math.max(0, index - 42);

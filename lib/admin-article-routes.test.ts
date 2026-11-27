@@ -20,6 +20,7 @@ vi.mock("@/lib/db", () => ({
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: state.token }) }) }));
 
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
+const richDocument = (text: string) => ({ version: 1, blocks: [{ type: "paragraph", content: [{ type: "text", text }] }] });
 
 describe("admin article routes", () => {
   let database: PGlite;
@@ -53,31 +54,30 @@ describe("admin article routes", () => {
     await database.close();
   });
 
-  it("accepts a valid UTF-8 Markdown upload and preserves its text", async () => {
+  it("saves structured article content and derives its search projection", async () => {
     const form = new FormData();
     form.set("title", "UTF-8 文章");
     form.set("category", "engineering");
     form.set("publishedAt", "2026-11-18");
-    form.set("file", new File(["## 标题\n\n正文包含中文和 emoji 🙂。"], "utf8.md", { type: "text/markdown" }));
+    form.set("content", JSON.stringify(richDocument("正文包含中文和 emoji 🙂。")));
 
     const response = await articleRoute.POST(new Request("http://localhost/api/admin/articles", { method: "POST", body: form }));
 
     expect(response.status).toBe(201);
-    const saved = await database.query<{ source_mdx: string; created_by: string; updated_by: string }>(`
-      SELECT version.source_mdx, article.created_by, article.updated_by
+    const saved = await database.query<{ source_mdx: string; content_text: string; archived: boolean; created_by: string; updated_by: string }>(`
+      SELECT version.source_mdx, version.content_text, article.archived_at IS NOT NULL AS archived, article.created_by, article.updated_by
       FROM articles article JOIN article_versions version ON version.id = article.current_published_version_id
       WHERE version.title = 'UTF-8 文章'
     `);
-    expect(saved.rows[0]).toMatchObject({ source_mdx: "## 标题\n\n正文包含中文和 emoji 🙂。", created_by: adminId, updated_by: adminId });
+    expect(saved.rows[0]).toMatchObject({ source_mdx: "", content_text: "正文包含中文和 emoji 🙂。", archived: true, created_by: adminId, updated_by: adminId });
   });
 
-  it("rejects Markdown containing invalid UTF-8 bytes before saving the article", async () => {
-    const invalidUtf8 = new Uint8Array([0x23, 0x20, 0xc3, 0x28]);
+  it("rejects HTML and dangerous rich text links before saving an article", async () => {
     const form = new FormData();
-    form.set("title", "Invalid UTF-8");
+    form.set("title", "Unsafe content");
     form.set("category", "engineering");
     form.set("publishedAt", "2026-11-18");
-    form.set("file", new File([invalidUtf8], "invalid.md", { type: "text/markdown" }));
+    form.set("content", JSON.stringify({ version: 1, blocks: [{ type: "paragraph", content: [{ type: "text", text: "click", marks: [{ type: "link", href: "javascript:alert(1)" }] }] }] }));
 
     const response = await articleRoute.POST(new Request("http://localhost/api/admin/articles", { method: "POST", body: form }));
 
@@ -95,7 +95,7 @@ describe("admin article routes", () => {
       form.set("title", "Limited");
       form.set("category", "engineering");
       form.set("publishedAt", "2026-11-18");
-      form.set("file", new File(["正文内容。"], "limited.md", { type: "text/markdown" }));
+      form.set("content", JSON.stringify(richDocument("正文内容。")));
       return form;
     };
     const first = await articleRoute.POST(new Request("http://localhost/api/admin/articles", { method: "POST", headers: { "x-forwarded-for": "192.0.2.10" }, body: createForm() }));
@@ -117,7 +117,7 @@ describe("admin article routes", () => {
     form.set("title", "Denied");
     form.set("category", "engineering");
     form.set("publishedAt", "2026-11-18");
-    form.set("file", new File(["Body"], "denied.md", { type: "text/markdown" }));
+    form.set("content", JSON.stringify(richDocument("Body")));
 
     state.token = "unknown";
     expect((await articleRoute.POST(new Request("http://localhost/api/admin/articles", { method: "POST", body: form }))).status).toBe(404);
@@ -194,7 +194,7 @@ describe("admin article routes", () => {
     form.set("title", "Visibility");
     form.set("category", "engineering");
     form.set("publishedAt", "2026-11-18");
-    form.set("file", new File(["## 可见性\n\n正文。"], "visibility.md", { type: "text/markdown" }));
+    form.set("content", JSON.stringify(richDocument("正文。")));
     const created = await articleRoute.POST(new Request("http://localhost/api/admin/articles", { method: "POST", body: form }));
     const { id } = await created.json() as { id: string };
 
@@ -222,7 +222,7 @@ describe("admin article routes", () => {
       form.set("title", "Editable");
       form.set("category", "engineering");
       form.set("publishedAt", "2026-11-18");
-      form.set("file", new File(["## 原文\n\n正文。"], "editable.md", { type: "text/markdown" }));
+      form.set("content", JSON.stringify(richDocument("正文。")));
       return form;
     };
     const created = await articleRoute.POST(new Request("http://localhost/api/admin/articles", { method: "POST", body: createForm() }));

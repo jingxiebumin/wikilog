@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { ArticleBody } from "@/components/article-body";
+import { ArticleBody, RichArticleBody } from "@/components/article-body";
 import { AuthError } from "@/lib/auth/errors";
 import { requireSession } from "@/lib/auth/service";
 import { adminCurrentArticle } from "@/lib/articles/service";
@@ -29,6 +29,6 @@ export default async function AdminArticlePreviewPage({ params }: { params: Prom
       {article.summary ? <p className="article-summary">{article.summary}</p> : null}
       <div className="article-tag-list">{article.tags.map((tag) => <span key={tag}>#{tagNames.get(tag) ?? tag}</span>)}</div>
     </header>
-    <ArticleBody blocks={article.content} />
+    {Array.isArray(article.content) ? <ArticleBody blocks={article.content} /> : <RichArticleBody document={article.content} />}
   </article>;
 }

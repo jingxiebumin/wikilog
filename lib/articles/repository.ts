@@ -1,22 +1,23 @@
 import "server-only";
 import type { PoolClient, QueryResultRow } from "pg";
 import { pool } from "@/lib/db";
-import type { ArticleBlock } from "@/lib/content";
+import type { ArticleContent } from "@/lib/content";
 import type { ParsedArticle } from "./parser";
 import type { StoredArticleImage } from "./image-storage";
+import { validateRichTextDocument } from "./rich-text";
 
 type Db = NonNullable<typeof pool>;
-type AdminArticleVersion = ParsedArticle & { id: string; versionNumber: number; current: boolean; status: "draft" | "published" | "archived"; visibility: "visible" | "hidden" | "deleted"; sourceMdx: string };
+type AdminArticleVersion = Omit<ParsedArticle, "content"> & { content: ArticleContent; id: string; versionNumber: number; current: boolean; status: "draft" | "published" | "archived"; visibility: "visible" | "hidden" | "deleted"; sourceMdx: string };
 type AdminArticleVersionRow = QueryResultRow & {
   id: string; slug: string; title: string; summary: string; published_at: string;
   category: string; tags: string[]; version_number: number; current: boolean;
   status: "draft" | "published" | "archived";
   visibility: "visible" | "hidden" | "deleted";
-  source_mdx: string; content: ArticleBlock[]; content_text: string; read_minutes: number;
+  source_mdx: string; content: ArticleContent; content_text: string; read_minutes: number;
 };
 type CurrentArticleRow = QueryResultRow & {
   id: string; title: string; summary: string; published_at: string; category: string; tags: string[];
-  read_minutes: number; content: ArticleBlock[]; source_mdx: string; source_filename: string;
+  read_minutes: number; content: ArticleContent; source_mdx: string; source_filename: string;
   created_at: string; visibility: "visible" | "hidden";
 };
 
@@ -35,11 +36,11 @@ export type ArticleListOptions = { category?: string; status?: "visible" | "hidd
 
 export type CurrentAdminArticle = {
   id: string; title: string; summary: string; publishedAt: string; category: string; tags: string[];
-  readMinutes: number; content: ArticleBlock[]; sourceMdx: string; sourceFilename: string;
+  readMinutes: number; content: ArticleContent; sourceMdx: string; sourceFilename: string;
   createdAt: string; visibility: "visible" | "hidden";
 };
 
-export type CurrentArticleInput = ParsedArticle & { sourceMdx: string; sourceFilename: string; articleId?: string };
+export type CurrentArticleInput = Omit<ParsedArticle, "content"> & { content: ArticleContent; sourceMdx?: string; sourceFilename?: string; articleId?: string; managedImageKeys?: string[] };
 
 export type CurrentArticle = AdminArticleVersion & { createdAt: string; sourceFilename: string };
 
@@ -51,7 +52,7 @@ const database = (): Db => {
 function mapCurrentArticle(row: CurrentArticleRow): CurrentAdminArticle {
   return {
     id: row.id, title: row.title, summary: row.summary, publishedAt: row.published_at,
-    category: row.category, tags: row.tags, readMinutes: row.read_minutes, content: row.content,
+    category: row.category, tags: row.tags, readMinutes: row.read_minutes, content: Array.isArray(row.content) ? row.content : validateRichTextDocument(row.content),
     sourceMdx: row.source_mdx, sourceFilename: row.source_filename, createdAt: row.created_at,
     visibility: row.visibility,
   };
@@ -66,7 +67,7 @@ function mapAdminArticleVersion(row: AdminArticleVersionRow): AdminArticleVersio
     publishedAt: row.published_at,
     category: row.category,
     tags: row.tags,
-    content: row.content,
+    content: Array.isArray(row.content) ? row.content : validateRichTextDocument(row.content),
     contentText: row.content_text,
     readMinutes: row.read_minutes,
     cover: "content",
@@ -78,8 +79,9 @@ function mapAdminArticleVersion(row: AdminArticleVersionRow): AdminArticleVersio
   };
 }
 
-export async function saveCurrentArticle(input: CurrentArticleInput, actorId: string): Promise<string> {
+export async function saveCurrentArticle(input: CurrentArticleInput, actorId: string): Promise<{ articleId: string; removedImageKeys: string[] }> {
   const client = await database().connect();
+  let removedImageKeys: string[] = [];
   try {
     await client.query("BEGIN");
     const category = await client.query<{ id: string }>("SELECT id FROM categories WHERE slug = $1 AND del_flag = false", [input.category]);
@@ -99,7 +101,22 @@ export async function saveCurrentArticle(input: CurrentArticleInput, actorId: st
       if (!row.archived_at) throw new Error("只有下架文章可以编辑。");
       const versionId = row.current_published_version_id;
       if (!versionId) throw new Error("文章正文不存在。");
-      await client.query(`UPDATE article_versions SET title=$2, summary=$3, content=$4::jsonb, content_text=$5, read_minutes=$6, published_at=$7::date, source_mdx=$8, source_filename=$9, updated_at=now(), updated_by=$10 WHERE id=$1`, [versionId, input.title, input.summary, JSON.stringify(input.content), input.contentText, input.readMinutes, input.publishedAt, input.sourceMdx, input.sourceFilename, actorId]);
+      const oldAssets = await client.query<{ storage_key: string }>("SELECT storage_key FROM article_version_assets WHERE article_version_id = $1", [versionId]);
+      const existingKeys = oldAssets.rows.map(({ storage_key }) => storage_key);
+      if (input.managedImageKeys?.length) {
+        const uploaded = await client.query<{ storage_key: string }>("SELECT storage_key FROM article_image_uploads WHERE storage_key = ANY($1::text[]) AND uploaded_by = $2", [input.managedImageKeys, actorId]);
+        const authorized = new Set([...existingKeys, ...uploaded.rows.map(({ storage_key }) => storage_key)]);
+        if (input.managedImageKeys.some((key) => !authorized.has(key))) throw new Error("正文引用了未授权的站内图片。");
+      }
+      await client.query(`UPDATE article_versions SET title=$2, summary=$3, content=$4::jsonb, content_text=$5, read_minutes=$6, published_at=$7::date, source_mdx=$8, source_filename=$9, updated_at=now(), updated_by=$10 WHERE id=$1`, [versionId, input.title, input.summary, JSON.stringify(input.content), input.contentText, input.readMinutes, input.publishedAt, input.sourceMdx ?? "", input.sourceFilename ?? "", actorId]);
+      if (input.managedImageKeys) {
+        await client.query("DELETE FROM article_version_assets WHERE article_version_id = $1", [versionId]);
+        for (const key of input.managedImageKeys) await client.query("INSERT INTO article_version_assets (article_version_id, storage_key, original_name, content_type) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING", [versionId, key, key, "image/*"]);
+        await client.query("DELETE FROM article_image_uploads WHERE storage_key = ANY($1::text[])", [input.managedImageKeys]);
+      }
+      removedImageKeys = input.managedImageKeys
+        ? existingKeys.filter((key) => !input.managedImageKeys!.includes(key))
+        : [];
       await client.query("DELETE FROM article_version_tags WHERE article_version_id = $1", [versionId]);
       for (const tag of tags) {
         const row = await client.query<{ id: string }>("SELECT id FROM tags WHERE slug = $1", [tag]);
@@ -109,17 +126,23 @@ export async function saveCurrentArticle(input: CurrentArticleInput, actorId: st
     } else {
       const sequence = await client.query<{ id: string }>("SELECT nextval('article_public_id_seq')::text AS id");
       const publicId = sequence.rows[0].id;
+      if (input.managedImageKeys?.length) {
+        const uploaded = await client.query<{ storage_key: string }>("SELECT storage_key FROM article_image_uploads WHERE storage_key = ANY($1::text[]) AND uploaded_by = $2", [input.managedImageKeys, actorId]);
+        if (uploaded.rowCount !== input.managedImageKeys.length) throw new Error("正文引用了未授权的站内图片。");
+      }
       const article = await client.query<{ id: string }>("INSERT INTO articles (slug, public_id, category_id, archived_at, created_by, updated_by) VALUES ($1,$1,$2,now(),$3,$3) RETURNING id", [publicId, category.rows[0].id, actorId]);
       articleId = publicId;
-      const version = await client.query<{ id: string }>(`INSERT INTO article_versions (article_id, version_number, status, title, summary, content, content_text, cover, read_minutes, published_at, source_mdx, source_filename, created_by, updated_by) VALUES ($1,1,'published',$2,$3,$4::jsonb,$5,'content',$6,$7::date,$8,$9,$10,$10) RETURNING id`, [article.rows[0].id, input.title, input.summary, JSON.stringify(input.content), input.contentText, input.readMinutes, input.publishedAt, input.sourceMdx, input.sourceFilename, actorId]);
+      const version = await client.query<{ id: string }>(`INSERT INTO article_versions (article_id, version_number, status, title, summary, content, content_text, cover, read_minutes, published_at, source_mdx, source_filename, created_by, updated_by) VALUES ($1,1,'published',$2,$3,$4::jsonb,$5,'content',$6,$7::date,$8,$9,$10,$10) RETURNING id`, [article.rows[0].id, input.title, input.summary, JSON.stringify(input.content), input.contentText, input.readMinutes, input.publishedAt, input.sourceMdx ?? "", input.sourceFilename ?? "", actorId]);
       await client.query("UPDATE articles SET current_published_version_id=$2 WHERE id=$1", [article.rows[0].id, version.rows[0].id]);
+      for (const key of input.managedImageKeys ?? []) await client.query("INSERT INTO article_version_assets (article_version_id, storage_key, original_name, content_type) VALUES ($1,$2,$3,$4)", [version.rows[0].id, key, key, "image/*"]);
+      if (input.managedImageKeys?.length) await client.query("DELETE FROM article_image_uploads WHERE storage_key = ANY($1::text[])", [input.managedImageKeys]);
       for (const tag of tags) {
         const row = await client.query<{ id: string }>("SELECT id FROM tags WHERE slug = $1", [tag]);
         await client.query("INSERT INTO article_version_tags (article_version_id, tag_id, created_by, updated_by) VALUES ($1,$2,$3,$3)", [version.rows[0].id, row.rows[0].id, actorId]);
       }
     }
     await client.query("COMMIT");
-    return articleId;
+    return { articleId, removedImageKeys };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -273,6 +296,27 @@ export async function findArticleImageAccess(storageKey: string): Promise<{ publ
     LIMIT 1
   `, [storageKey]);
   return result.rows[0];
+}
+
+export async function recordArticleImageUpload(storageKey: string, actorId: string): Promise<void> {
+  await database().query(
+    "INSERT INTO article_image_uploads (storage_key, uploaded_by) VALUES ($1,$2) ON CONFLICT (storage_key) DO UPDATE SET uploaded_by = EXCLUDED.uploaded_by, created_at = now()",
+    [storageKey, actorId],
+  );
+}
+
+export async function forgetArticleImageUpload(storageKey: string, actorId: string): Promise<boolean> {
+  const result = await database().query("DELETE FROM article_image_uploads WHERE storage_key = $1 AND uploaded_by = $2", [storageKey, actorId]);
+  return Boolean(result.rowCount);
+}
+
+export async function forgetOwnedArticleImageUploads(storageKeys: string[], actorId: string): Promise<string[]> {
+  if (!storageKeys.length) return [];
+  const result = await database().query<{ storage_key: string }>(
+    "DELETE FROM article_image_uploads WHERE storage_key = ANY($1::text[]) AND uploaded_by = $2 RETURNING storage_key",
+    [storageKeys, actorId],
+  );
+  return result.rows.map(({ storage_key }) => storage_key);
 }
 
 export async function publishArticleVersion(versionId: string, actorId: string): Promise<void> {

@@ -1,16 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getTaxonomyDisplayNames } from "@/lib/public-presentation";
 import styles from "./admin-article-manager.module.css";
+import { RichTextEditor } from "./rich-text-editor";
+import { projectRichText, type RichTextDocument } from "@/lib/articles/rich-text";
 
 type Option = { slug: string; name: string };
 type Article = {
   id: string; title: string; summary: string; publishedAt: string; category: string; tags: string[];
-  createdAt: string; visibility: "visible" | "hidden"; sourceFilename: string;
+  createdAt: string; visibility: "visible" | "hidden"; sourceFilename: string; content?: unknown;
 };
 type Result = { articles: Article[]; total: number; page: number; pageSize: number };
-type Editor = { id?: string; title: string; summary: string; publishedAt: string; category: string; tags: string[]; sourceFilename: string };
+type Editor = { id?: string; title: string; summary: string; publishedAt: string; category: string; tags: string[]; sourceFilename: string; content: RichTextDocument; dirty: boolean };
+
+const emptyDocument = (): RichTextDocument => ({ version: 1, blocks: [{ type: "paragraph", content: [{ type: "text", text: "正文" }] }] });
 
 export function AdminArticleManager({ initialResult, categories, tags }: { initialResult: Result; categories: Option[]; tags: Option[] }) {
   const [result, setResult] = useState(initialResult);
@@ -19,6 +23,32 @@ export function AdminArticleManager({ initialResult, categories, tags }: { initi
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploadedKeys, setUploadedKeys] = useState<string[]>([]);
+
+  async function cleanupImages(keys: string[]) {
+    await Promise.all(keys.map((key) => fetch(`/api/admin/article-images/${encodeURIComponent(key)}`, { method: "DELETE", keepalive: true })));
+  }
+
+  async function uploadImage(file: File): Promise<string> {
+    const data = new FormData();
+    data.set("image", file);
+    const response = await fetch("/api/admin/article-images", { method: "POST", body: data });
+    const payload = await response.json() as { key?: string; src?: string; error?: string };
+    if (!response.ok || !payload.key || !payload.src) throw new Error(payload.error ?? "图片上传失败。");
+    setUploadedKeys((current) => [...current, payload.key!]);
+    return payload.src;
+  }
+
+  useEffect(() => {
+    if (!editor?.dirty && uploadedKeys.length === 0) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+      for (const key of uploadedKeys) void fetch(`/api/admin/article-images/${encodeURIComponent(key)}`, { method: "DELETE", keepalive: true });
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [editor?.dirty, uploadedKeys]);
 
   async function reload(page = 1, pageSize = filter.pageSize) {
     const query = new URLSearchParams({ page: String(page), pageSize });
@@ -32,16 +62,20 @@ export function AdminArticleManager({ initialResult, categories, tags }: { initi
 
   function openNew() {
     setError(""); setNotice("");
-    setEditor({ title: "", summary: "", publishedAt: new Date().toISOString().slice(0, 10), category: categories[0]?.slug ?? "", tags: [], sourceFilename: "" });
+    setUploadedKeys([]);
+    setEditor({ title: "", summary: "", publishedAt: new Date().toISOString().slice(0, 10), category: categories[0]?.slug ?? "", tags: [], sourceFilename: "", content: emptyDocument(), dirty: false });
   }
 
   async function openEdit(article: Article) {
     setBusy(true); setError(""); setNotice("");
+    setUploadedKeys([]);
     try {
       const response = await fetch(`/api/admin/articles/${encodeURIComponent(article.id)}`);
       if (!response.ok) throw new Error("文章资料加载失败。");
       const { article: current } = await response.json() as { article: Article };
-      setEditor({ id: current.id, title: current.title, summary: current.summary, publishedAt: current.publishedAt, category: current.category, tags: current.tags, sourceFilename: current.sourceFilename });
+      if (!current.content || Array.isArray(current.content)) throw new Error("这篇旧 Markdown 文章尚未迁移，暂不支持富文本编辑。");
+      const loadedContent = current.content as RichTextDocument;
+      setEditor({ id: current.id, title: current.title, summary: current.summary, publishedAt: current.publishedAt, category: current.category, tags: current.tags, sourceFilename: current.sourceFilename, content: loadedContent, dirty: false });
     } catch (caught) { setError(caught instanceof Error ? caught.message : "文章资料加载失败。"); }
     finally { setBusy(false); }
   }
@@ -49,11 +83,18 @@ export function AdminArticleManager({ initialResult, categories, tags }: { initi
   async function save(form: HTMLFormElement) {
     setBusy(true); setError(""); setNotice("");
     try {
-      const response = await fetch("/api/admin/articles", { method: "POST", body: new FormData(form) });
+      const formData = new FormData(form);
+      formData.set("content", JSON.stringify(editor?.content ?? emptyDocument()));
+      for (const key of uploadedKeys) formData.append("uploadedImageKey", key);
+      formData.delete("file");
+      const response = await fetch("/api/admin/articles", { method: "POST", body: formData });
       const payload = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) throw new Error(payload.error ?? "保存失败，请稍后重试。");
+      const used = new Set(projectRichText(editor?.content ?? emptyDocument()).managedImageKeys);
+      await cleanupImages(uploadedKeys.filter((key) => !used.has(key)));
+      setUploadedKeys([]);
       setEditor(null); await reload(); setNotice("文章已保存。");
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "保存失败。"); }
+    } catch (caught) { await cleanupImages(uploadedKeys); setUploadedKeys([]); setError(caught instanceof Error ? caught.message : "保存失败。"); }
     finally { setBusy(false); }
   }
 
@@ -98,16 +139,15 @@ export function AdminArticleManager({ initialResult, categories, tags }: { initi
         <button className="rounded-lg border border-zinc-200 bg-white/80 px-3.5 py-1.5 text-sm font-medium text-zinc-700 transition-colors hover:border-[#1B4332] hover:text-[#1B4332] disabled:pointer-events-none disabled:opacity-40" disabled={busy || result.page >= totalPages} onClick={() => void reload(result.page + 1)} type="button">下一页</button>
       </div>
     </div>
-    {editor ? <dialog aria-labelledby="article-editor-title" aria-modal="true" className="admin-reader-dialog article-editor-dialog" open><div className={styles.dialogHeader}><h2 id="article-editor-title">{editor.id ? "编辑文章" : "新增文章"}</h2><button aria-label="关闭" disabled={busy} onClick={() => setEditor(null)} type="button">×</button></div><form className="account-form" onSubmit={(event) => { event.preventDefault(); void save(event.currentTarget); }}>
+    {editor ? <dialog aria-labelledby="article-editor-title" aria-modal="true" className="admin-reader-dialog article-editor-dialog" open><div className={styles.dialogHeader}><h2 id="article-editor-title">{editor.id ? "编辑文章" : "新增文章"}</h2><button aria-label="关闭" disabled={busy} onClick={() => { if (!editor.dirty || window.confirm("存在未保存修改，确认关闭？")) { void cleanupImages(uploadedKeys); setUploadedKeys([]); setEditor(null); } }} type="button">×</button></div><form className="account-form" onSubmit={(event) => { event.preventDefault(); void save(event.currentTarget); }}>
       {editor.id ? <input name="id" type="hidden" value={editor.id} /> : null}
-      <label className="form-field"><span>标题</span><input maxLength={160} name="title" onChange={(event) => setEditor({ ...editor, title: event.target.value })} required value={editor.title} /></label>
-      <label className="form-field"><span>摘要（可选）</span><textarea maxLength={500} name="summary" onChange={(event) => setEditor({ ...editor, summary: event.target.value })} value={editor.summary} /></label>
-      <label className="form-field"><span>分类</span><select name="category" onChange={(event) => setEditor({ ...editor, category: event.target.value })} required value={editor.category}>{categories.map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}</select></label>
-      <fieldset className={styles.tagOptions}><legend>标签（最多两个）</legend>{tags.map((item) => <label key={item.slug}><input checked={editor.tags.includes(item.slug)} disabled={!editor.tags.includes(item.slug) && editor.tags.length >= 2} name="tags" onChange={(event) => setEditor({ ...editor, tags: event.target.checked ? [...editor.tags, item.slug] : editor.tags.filter((tag) => tag !== item.slug) })} type="checkbox" value={item.slug} />{item.name}</label>)}</fieldset>
-      <label className="form-field"><span>文章日期</span><input name="publishedAt" onChange={(event) => setEditor({ ...editor, publishedAt: event.target.value })} required type="date" value={editor.publishedAt} /></label>
-      {editor.id ? <p className="form-help">当前文件：{editor.sourceFilename || "无"} <a href={`/api/admin/articles/${encodeURIComponent(editor.id)}/source`}>下载</a></p> : null}
-      <label className="form-field"><span>{editor.id ? "替换 Markdown 文件（可选）" : "Markdown 文件"}</span><input accept=".md,text/markdown,text/plain" name="file" required={!editor.id} type="file" /></label>
-      <div className="profile-form-actions"><button className="button-secondary" disabled={busy} onClick={() => setEditor(null)} type="button">取消</button><button disabled={busy} type="submit">{busy ? "保存中…" : "保存"}</button></div>
+      <label className="form-field"><span>标题</span><input maxLength={160} name="title" onChange={(event) => setEditor({ ...editor, title: event.target.value, dirty: true })} required value={editor.title} /></label>
+      <label className="form-field"><span>摘要（可选）</span><textarea maxLength={500} name="summary" onChange={(event) => setEditor({ ...editor, summary: event.target.value, dirty: true })} value={editor.summary} /></label>
+      <label className="form-field"><span>分类</span><select name="category" onChange={(event) => setEditor({ ...editor, category: event.target.value, dirty: true })} required value={editor.category}>{categories.map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}</select></label>
+      <fieldset className={styles.tagOptions}><legend>标签（最多两个）</legend>{tags.map((item) => <label key={item.slug}><input checked={editor.tags.includes(item.slug)} disabled={!editor.tags.includes(item.slug) && editor.tags.length >= 2} name="tags" onChange={(event) => setEditor({ ...editor, tags: event.target.checked ? [...editor.tags, item.slug] : editor.tags.filter((tag) => tag !== item.slug), dirty: true })} type="checkbox" value={item.slug} />{item.name}</label>)}</fieldset>
+      <label className="form-field"><span>文章日期</span><input name="publishedAt" onChange={(event) => setEditor({ ...editor, publishedAt: event.target.value, dirty: true })} required type="date" value={editor.publishedAt} /></label>
+      <div className="form-field"><span>正文</span><RichTextEditor value={editor.content} onChange={(content) => setEditor({ ...editor, content, dirty: true })} onUpload={uploadImage} /></div>
+      <div className="profile-form-actions"><button className="button-secondary" disabled={busy} onClick={() => { void cleanupImages(uploadedKeys); setUploadedKeys([]); setEditor(null); }} type="button">取消</button><button disabled={busy} type="submit">{busy ? "保存中…" : "保存"}</button></div>
     </form></dialog> : null}
   </div>;
 }

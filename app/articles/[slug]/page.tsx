@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Clock3, Hash } from "lucide-react";
-import { ArticleBody, getArticleHeadings } from "@/components/article-body";
+import { ArticleBody, getArticleHeadings, RichArticleBody } from "@/components/article-body";
 import { ArticleToc } from "@/components/article-toc";
 import { ArticleCard } from "@/components/article-card";
 import { FavoriteButton } from "@/components/favorite-button";
@@ -45,10 +45,10 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
       return relevance(right) - relevance(left) || right.publishedAt.localeCompare(left.publishedAt);
     })
     .slice(0, 5);
-  const bodyBlocks = article.body[0]?.type === "heading" && article.body[0].text === article.title
-    ? article.body.slice(1)
+  const bodyBlocks = Array.isArray(article.body)
+    ? (article.body[0]?.type === "heading" && article.body[0].text === article.title ? article.body.slice(1) : article.body)
     : article.body;
-  const headings = getArticleHeadings(bodyBlocks);
+  const headings = Array.isArray(bodyBlocks) ? getArticleHeadings(bodyBlocks) : [];
   const session = await getCurrentSession();
   const qaSettings = session?.role === "admin" ? getAdminQaSettings() : { enabled: false };
   const favorite = session && !session.passwordResetRequired
@@ -107,7 +107,7 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
             </section>
           </aside>
           <div className="article-reading-card rounded-2xl border border-white/65 bg-white/75 p-8 shadow-sm backdrop-blur-xl md:p-10">
-            <ArticleBody blocks={bodyBlocks} />
+            {Array.isArray(bodyBlocks) ? <ArticleBody blocks={bodyBlocks} /> : <RichArticleBody document={bodyBlocks} />}
           </div>
         </div>
       </article>

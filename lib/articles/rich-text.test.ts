@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import {
+  RichTextValidationError,
+  projectRichText,
+  validateRichTextDocument,
+} from "./rich-text";
+
+describe("rich text domain seam", () => {
+  it("validates the controlled document and derives one plain text projection", () => {
+    const managedKey = `${"a".repeat(8)}-${"b".repeat(4)}-${"4"}${"c".repeat(3)}-${"8"}${"d".repeat(3)}-${"e".repeat(12)}.png`;
+    const document = validateRichTextDocument({
+      version: 1,
+      blocks: [
+        { type: "heading", level: 2, content: [{ type: "text", text: "标题", marks: ["bold"] }] },
+        { type: "paragraph", content: [
+          { type: "text", text: "正文 " },
+          { type: "text", text: "链接", marks: [{ type: "link", href: "https://example.test/docs" }] },
+        ] },
+        { type: "bulletList", items: [{ content: [{ type: "text", text: "项目" }] }] },
+        { type: "image", source: { kind: "managed", key: managedKey }, alt: "架构图", caption: "说明" },
+      ],
+    });
+
+    expect(projectRichText(document)).toEqual({
+      text: "标题 正文 链接 项目 架构图 说明",
+      summary: "正文 链接",
+      readMinutes: 1,
+      managedImageKeys: [managedKey],
+    });
+  });
+
+  it.each([
+    { version: 1, blocks: [{ type: "paragraph", content: [{ type: "text", text: "<script>alert(1)</script>" }] }] },
+    { version: 1, blocks: [{ type: "paragraph", content: [{ type: "text", text: "危险链接", marks: [{ type: "link", href: "javascript:alert(1)" }] }] }] },
+    { version: 1, blocks: [{ type: "html", value: "<img src=x>" }] },
+    { version: 1, blocks: [{ type: "image", source: { kind: "external", url: "http://example.test/a.png" }, alt: "图" }] },
+  ])("rejects unsafe rich text input", (input) => {
+    expect(() => validateRichTextDocument(input)).toThrow(RichTextValidationError);
+  });
+
+  it("does not treat arbitrary object values as a document", () => {
+    expect(() => validateRichTextDocument(null)).toThrow(RichTextValidationError);
+    expect(() => validateRichTextDocument({ version: 2, blocks: [] })).toThrow(RichTextValidationError);
+  });
+
+  it("preserves ordinary comparison and code text without treating it as HTML", () => {
+    const document = validateRichTextDocument({ version: 1, blocks: [
+      { type: "paragraph", content: [{ type: "text", text: "x > 3 and < 5" }] },
+      { type: "codeBlock", code: "if (left < right) return 1; <script>shown as code</script>" },
+    ] });
+    expect(projectRichText(document).text).toBe("x > 3 and < 5 if (left < right) return 1; <script>shown as code</script>");
+  });
+
+  it("allows markup-looking text when it is explicitly marked as inline code", () => {
+    const document = validateRichTextDocument({ version: 1, blocks: [
+      { type: "paragraph", content: [{ type: "text", text: "<ThemeProvider value={preferences.theme}>", marks: ["code"] }] },
+    ] });
+    expect(projectRichText(document).text).toBe("<ThemeProvider value={preferences.theme}>");
+  });
+});
