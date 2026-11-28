@@ -144,7 +144,7 @@ describe("article version repository", () => {
     expect(stored.rows[0]).toMatchObject({ slug: id, public_id: id, hidden: true, title: "A title", source_mdx: "## Heading\n\nMarkdown body", source_filename: "note.md" });
   });
 
-  it("replaces saved Markdown and metadata in place only for a hidden article", async () => {
+  it("replaces saved Markdown and metadata in place for hidden and visible articles", async () => {
     await database.query("INSERT INTO tags (slug, name, created_by, updated_by) VALUES ('release', 'Release', $1, $1)", [adminId]);
     const id = (await saveCurrentArticle({ ...parsed("Original"), slug: "", sourceMdx: "Original body", sourceFilename: "original.md" }, adminId)).articleId;
     await saveCurrentArticle({ ...parsed("Updated"), slug: "", articleId: id, sourceMdx: "Updated body", sourceFilename: "updated.md" }, adminId);
@@ -157,7 +157,7 @@ describe("article version repository", () => {
     await expect(saveCurrentArticle({ ...parsed("Deleted"), slug: "", articleId: id, sourceMdx: "body", sourceFilename: "x.md" }, adminId)).rejects.toThrow("文章已删除");
     const visibleId = (await saveCurrentArticle({ ...parsed("Visible"), slug: "", sourceMdx: "visible", sourceFilename: "visible.md" }, adminId)).articleId;
     await setArticleVisibility(visibleId, "restore", adminId);
-    await expect(saveCurrentArticle({ ...parsed("No longer editable"), slug: "", articleId: visibleId, sourceMdx: "body", sourceFilename: "x.md" }, adminId)).rejects.toThrow("只有下架文章可以编辑");
+    await expect(saveCurrentArticle({ ...parsed("Updated visible"), slug: "", articleId: visibleId, sourceMdx: "body", sourceFilename: "x.md" }, adminId)).resolves.toMatchObject({ articleId: visibleId });
   });
 
   it("filters and paginates current articles by controlled category, status and title", async () => {

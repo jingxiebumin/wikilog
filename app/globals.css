@@ -12,6 +12,58 @@
 @source "../lib";
 @source "../*.{ts,tsx}";
 
+.thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(161, 161, 170, 0.35) transparent;
+}
+
+.thin-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.thin-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.thin-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgba(161, 161, 170, 0.3);
+  border-radius: 9999px;
+}
+
+.thin-scrollbar:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(113, 113, 122, 0.55);
+}
+
+body:has(.admin-markdown-page) {
+  overflow: hidden;
+}
+
+.site-frame:has(.admin-markdown-page) {
+  height: 100vh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.site-frame:has(.admin-markdown-page) .main-column {
+  height: 100%;
+  min-height: 0;
+}
+
+.site-frame:has(.admin-markdown-page) > .main-column > .topbar,
+.site-frame:has(.admin-markdown-page) > .main-column > .site-footer,
+.site-frame:has(.admin-markdown-page) > .main-column > .back-to-top {
+  display: none;
+}
+
+.site-frame:has(.admin-markdown-page) .main-content {
+  display: flex;
+  min-height: 0;
+  max-width: none;
+  overflow: hidden;
+  padding: 0;
+}
+
 @layer base {
   a,
   a:visited,

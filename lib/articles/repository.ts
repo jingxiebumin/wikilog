@@ -98,7 +98,6 @@ export async function saveCurrentArticle(input: CurrentArticleInput, actorId: st
       const row = locked.rows[0];
       if (!row) throw new Error("文章不存在。");
       if (row.del_flag || row.deleted_at) throw new Error("文章已删除，不能编辑。");
-      if (!row.archived_at) throw new Error("只有下架文章可以编辑。");
       const versionId = row.current_published_version_id;
       if (!versionId) throw new Error("文章正文不存在。");
       const oldAssets = await client.query<{ storage_key: string }>("SELECT storage_key FROM article_version_assets WHERE article_version_id = $1", [versionId]);
