@@ -12,6 +12,7 @@
 .table th { padding: 10px 12px; color: var(--muted); background: var(--surface-soft); font-weight: 600; white-space: nowrap; }
 .table td { padding: 11px 12px; border-top: 1px solid var(--line); vertical-align: top; }
 .table tbody tr { transition: background-color 140ms ease; }
+.table tbody tr:focus-within { outline: none; }
 .table tbody tr:hover { background: rgb(2 44 34 / 3%); }
 .table td:nth-child(2), .table td:nth-child(4), .table td:nth-child(5), .table td:nth-child(6), .table td:nth-child(7) { white-space: nowrap; }
 .rowActions { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }

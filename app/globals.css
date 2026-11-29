@@ -281,6 +281,8 @@ input:focus-visible {
 }
 
 .account-menu-trigger:hover { background: var(--surface-soft); }
+.account-menu-trigger:focus,
+.account-menu-trigger:focus-visible { outline: none; box-shadow: none; }
 
 .account-menu-popover {
   position: absolute;
@@ -288,39 +290,56 @@ input:focus-visible {
   top: calc(100% + 6px);
   right: 0;
   display: flex;
-  min-width: 150px;
+  min-width: 160px;
   flex-direction: column;
   padding: 6px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: 0 12px 28px rgb(32 37 34 / 10%);
+  background: rgb(255 255 255 / 92%);
+  border: 1px solid rgb(228 228 231 / 80%);
+  border-radius: 12px;
+  box-shadow: 0 10px 25px rgb(24 24 27 / 12%);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  outline: none;
 }
 
 .account-menu-popover a,
 .account-menu-popover button {
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-height: 34px;
-  padding: 0 8px;
+  gap: 10px;
+  width: 100%;
+  min-height: 0;
+  padding: 8px 12px;
   color: var(--ink-soft);
   background: transparent;
   border: 0;
+  border-radius: 8px;
   cursor: pointer;
-  font-size: 11px;
+  font-size: 14px;
   text-align: left;
+  transition: color 140ms ease, background 140ms ease;
 }
 
 .account-menu-popover a:focus-visible,
 .account-menu-popover button:focus-visible {
-  color: #1b4332;
-  background: rgb(27 67 50 / 10%);
-  outline: 0;
-  box-shadow: 0 0 0 2px rgb(27 67 50 / 30%);
+  outline: none;
+  box-shadow: none;
+}
+
+.account-menu-popover [role="menuitem"]:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.account-menu-popover [role="menuitem"]:focus {
+  outline: none;
+  box-shadow: none;
 }
 
 .account-menu-popover a:hover,
-.account-menu-popover button:hover { color: #1b4332; background: rgb(27 67 50 / 10%); }
+.account-menu-popover a:focus-visible { color: #1b4332; background: rgb(6 78 59 / 10%); }
+.account-menu-popover form button:hover,
+.account-menu-popover form button:focus-visible { color: #e11d48; background: rgb(255 241 242 / 80%); }
 .account-menu-popover form { width: 100%; }
 .account-menu-popover form button { width: 100%; justify-content: flex-start; }
 .favorite-control { display: inline-flex; flex-direction: column; gap: 3px; }

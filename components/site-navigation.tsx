@@ -122,7 +122,7 @@ export function SiteNavigation({
           <button
             aria-expanded={accountMenuOpen}
             aria-haspopup="menu"
-            className="account-menu-trigger"
+            className="account-menu-trigger outline-none focus:outline-none focus:ring-0"
             onClick={toggleAccountMenu}
             type="button"
           >
@@ -143,7 +143,7 @@ export function SiteNavigation({
           </button>
           {accountMenuOpen ? (
             <div
-              className="account-menu-popover"
+              className="account-menu-popover min-w-[160px] rounded-xl border border-zinc-200/80 bg-white/92 p-1.5 shadow-lg backdrop-blur-xl outline-none focus:outline-none focus:ring-0"
               role="menu"
               aria-label="账户菜单"
             >
@@ -152,7 +152,7 @@ export function SiteNavigation({
                   const Icon = item.icon;
                   return (
                     <Link
-                      className="hover:bg-emerald-900/10 hover:text-[#1B4332] focus-visible:ring-2 focus-visible:ring-[#1B4332]/30 focus-visible:outline-none"
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-zinc-700 visited:text-zinc-700 active:text-[#1B4332] transition-colors hover:bg-emerald-900/10 hover:text-[#1B4332] focus:bg-transparent focus:outline-none focus:ring-0 focus-visible:bg-emerald-900/10 focus-visible:text-[#1B4332] focus-visible:outline-none focus-visible:ring-0 outline-none"
                       key={item.href}
                       href={item.href}
                       onClick={() => setAccountMenuOpen(false)}
@@ -176,7 +176,7 @@ export function SiteNavigation({
                       style={{ width: "100%" }}
                     >
                       <button
-                        className="hover:bg-emerald-900/10 hover:text-[#1B4332] focus-visible:ring-2 focus-visible:ring-[#1B4332]/30 focus-visible:outline-none"
+                        className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-zinc-600 transition-colors hover:bg-rose-50/80 hover:text-rose-600 focus:bg-transparent focus:outline-none focus:ring-0 focus-visible:bg-rose-50/80 focus-visible:text-rose-600 focus-visible:outline-none focus-visible:ring-0 outline-none"
                         type="submit"
                         role="menuitem"
                         ref={(el) => {

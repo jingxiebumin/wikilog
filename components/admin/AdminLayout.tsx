@@ -9,17 +9,18 @@ type AdminLayoutProps = {
   children: ReactNode;
 };
 
-export function AdminLayout({ active, title, description, children }: AdminLayoutProps) {
+export function AdminLayout({ active, title, children }: AdminLayoutProps) {
   return (
     <div className="mx-auto grid w-full max-w-[1200px] grid-cols-1 items-start gap-6 px-6 py-8 md:grid-cols-[220px_1fr]">
       <GlassCard className="admin-layout-nav sticky top-24 p-3" variant="admin">
         <AdminWorkspaceNav active={active} />
       </GlassCard>
       <GlassCard className="admin-layout-content min-h-[520px] p-6 md:p-8" variant="admin">
-        <header className="page-heading mb-6">
-          <p className="eyebrow"><span className="eyebrow-mark" />管理员设置</p>
-          <h1>{title}</h1>
-          {description ? <p>{description}</p> : null}
+        <header className="mb-5 flex items-center gap-2 border-b border-zinc-200/70 pb-3.5 text-sm">
+          <span aria-hidden="true" className="text-xs text-[#1B4332]">◆</span>
+          <span className="text-zinc-500">管理员设置</span>
+          <span aria-hidden="true" className="text-zinc-300">/</span>
+          <span className="text-base font-semibold text-gray-900">{title}</span>
         </header>
         {children}
       </GlassCard>
