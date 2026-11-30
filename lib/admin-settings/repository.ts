@@ -52,10 +52,16 @@ export async function renameTaxonomyItem(type: TaxonomyType, id: string, name: s
 async function itemIsUsed(client: PoolClient, type: TaxonomyType, id: string): Promise<boolean> {
   const result = type === "category"
     ? await client.query<{ used: boolean } & QueryResultRow>(
-      "SELECT EXISTS (SELECT 1 FROM articles WHERE category_id = $1) AS used", [id],
+      "SELECT EXISTS (SELECT 1 FROM articles WHERE category_id = $1 AND del_flag = false AND deleted_at IS NULL) AS used", [id],
     )
     : await client.query<{ used: boolean } & QueryResultRow>(
-      "SELECT EXISTS (SELECT 1 FROM article_version_tags WHERE tag_id = $1) AS used", [id],
+      `SELECT EXISTS (
+        SELECT 1
+        FROM article_version_tags avt
+        JOIN article_versions av ON av.id = avt.article_version_id AND av.del_flag = false
+        JOIN articles a ON a.id = av.article_id AND a.del_flag = false AND a.deleted_at IS NULL
+        WHERE avt.tag_id = $1 AND avt.del_flag = false
+      ) AS used`, [id],
     );
   return result.rows[0]?.used ?? false;
 }

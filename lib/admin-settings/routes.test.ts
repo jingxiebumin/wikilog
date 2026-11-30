@@ -157,4 +157,64 @@ describe("admin taxonomy settings route", () => {
     await expect(database.query("SELECT del_flag FROM tags WHERE id = $1", [item.item.id]))
       .resolves.toMatchObject({ rows: [{ del_flag: true }] });
   });
+
+  it("ignores soft-deleted articles when checking taxonomy references", async () => {
+    const category = await database.query<{ id: string }>(
+      "INSERT INTO categories (slug, name) VALUES ('deleted-category', '已删除分类') RETURNING id",
+    );
+    const tag = await database.query<{ id: string }>(
+      "INSERT INTO tags (slug, name) VALUES ('deleted-tag', '已删除标签') RETURNING id",
+    );
+    const article = await database.query<{ id: string }>(`
+      INSERT INTO articles (slug, public_id, category_id, archived_at, deleted_at, del_flag, created_by, updated_by)
+      VALUES ('deleted-article', '1010101010101010102', $1, now(), now(), true, $2, $2) RETURNING id
+    `, [category.rows[0].id, adminId]);
+    const version = await database.query<{ id: string }>(`
+      INSERT INTO article_versions (article_id, version_number, status, title, summary, cover, read_minutes, created_by, updated_by)
+      VALUES ($1, 1, 'draft', '已删除文章', '', 'content', 1, $2, $2) RETURNING id
+    `, [article.rows[0].id, adminId]);
+    await database.query(
+      "INSERT INTO article_version_tags (article_version_id, tag_id, created_by, updated_by) VALUES ($1, $2, $3, $3)",
+      [version.rows[0].id, tag.rows[0].id, adminId],
+    );
+
+    const deleteCategory = await adminSettingsRoute.DELETE(new Request(
+      `http://localhost/api/admin/settings?type=category&id=${category.rows[0].id}`, { method: "DELETE" },
+    ));
+    expect(deleteCategory.status).toBe(200);
+    const deleteTag = await adminSettingsRoute.DELETE(new Request(
+      `http://localhost/api/admin/settings?type=tag&id=${tag.rows[0].id}`, { method: "DELETE" },
+    ));
+    expect(deleteTag.status).toBe(200);
+  });
+
+  it("keeps taxonomy entries in use by hidden articles", async () => {
+    const category = await database.query<{ id: string }>(
+      "INSERT INTO categories (slug, name) VALUES ('hidden-category', '下架分类') RETURNING id",
+    );
+    const tag = await database.query<{ id: string }>(
+      "INSERT INTO tags (slug, name) VALUES ('hidden-tag', '下架标签') RETURNING id",
+    );
+    const article = await database.query<{ id: string }>(`
+      INSERT INTO articles (slug, public_id, category_id, archived_at, created_by, updated_by)
+      VALUES ('hidden-article', '1010101010101010103', $1, now(), $2, $2) RETURNING id
+    `, [category.rows[0].id, adminId]);
+    const version = await database.query<{ id: string }>(`
+      INSERT INTO article_versions (article_id, version_number, status, title, summary, cover, read_minutes, created_by, updated_by)
+      VALUES ($1, 1, 'draft', '下架文章', '', 'content', 1, $2, $2) RETURNING id
+    `, [article.rows[0].id, adminId]);
+    await database.query(
+      "INSERT INTO article_version_tags (article_version_id, tag_id, created_by, updated_by) VALUES ($1, $2, $3, $3)",
+      [version.rows[0].id, tag.rows[0].id, adminId],
+    );
+
+    const deleteCategory = await adminSettingsRoute.DELETE(new Request(
+      `http://localhost/api/admin/settings?type=category&id=${category.rows[0].id}`, { method: "DELETE" },
+    ));
+    expect(deleteCategory.status).toBe(409);
+    const deleteTag = await adminSettingsRoute.DELETE(new Request(
+      `http://localhost/api/admin/settings?type=tag&id=${tag.rows[0].id}`, { method: "DELETE" },
+    ));
+    expect(deleteTag.status).toBe(409);
+  });
 });
