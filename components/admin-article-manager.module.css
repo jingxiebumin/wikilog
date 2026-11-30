@@ -7,15 +7,6 @@
 .toolbar button, .pagination button { align-self: flex-end; }
 .toolbar .new-article-button { min-height: 38px; }
 .toolbar button:not([class]):disabled, .pagination button:disabled { cursor: wait; opacity: .55; }
-.tableWrap { width: 100%; overflow: hidden; border: 1px solid var(--line); background: var(--surface); }
-.table { width: 100%; min-width: 0; border-collapse: collapse; text-align: left; font-size: 12px; }
-.table th { padding: 10px 12px; color: var(--muted); background: var(--surface-soft); font-weight: 600; white-space: nowrap; }
-.table td { padding: 11px 12px; border-top: 1px solid var(--line); vertical-align: top; }
-.table tbody tr { transition: background-color 140ms ease; }
-.table tbody tr:focus-within { outline: none; }
-.table tbody tr:hover { background: rgb(2 44 34 / 3%); }
-.table td:nth-child(2), .table td:nth-child(4), .table td:nth-child(5), .table td:nth-child(6), .table td:nth-child(7) { white-space: nowrap; }
-.rowActions { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
 .dialogHeader { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .dialogHeader h2 { margin: 0; font-size: 18px; }
 .tagOptions { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 10px 0; border: 0; }

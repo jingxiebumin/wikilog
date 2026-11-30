@@ -4,6 +4,8 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { Tabs } from "@/components/ui/Tabs";
 import { FIELD_ERROR_CLASS, FORM_CONTROL_CLASS, FORM_LABEL_CLASS } from "@/components/ui/FormControls";
+import { TextActionButton } from "@/components/ui/TextActionButton";
+import { ADMIN_TABLE_ACTIONS_CLASS, ADMIN_TABLE_CELL_CLASS, ADMIN_TABLE_CLASS, ADMIN_TABLE_CONTAINER_CLASS, ADMIN_TABLE_HEAD_CLASS, ADMIN_TABLE_HEADER_CELL_CLASS, ADMIN_TABLE_ROW_CLASS } from "@/components/ui/AdminDataTable";
 
 type TaxonomyType = "category" | "tag";
 type TaxonomyItem = { id: string; slug: string; name: string };
@@ -107,20 +109,20 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
         <p className="form-help">{selectedType === "category" ? "每篇文章选择一个分类。" : "每篇文章最多选择两个标签。"}</p>
         <Button className="add-taxonomy-button" disabled={busy} onClick={openCreate} type="button">添加{typeLabel}</Button>
       </div>
-      <div className="admin-reader-table-wrap">
-        <table className="admin-reader-table">
-          <thead><tr><th>名称</th><th>标识</th><th>操作</th></tr></thead>
+      <div className={ADMIN_TABLE_CONTAINER_CLASS}>
+        <table className={ADMIN_TABLE_CLASS}>
+          <thead className={ADMIN_TABLE_HEAD_CLASS}><tr>{["名称", "标识", "操作"].map((label) => <th className={ADMIN_TABLE_HEADER_CELL_CLASS} key={label}>{label}</th>)}</tr></thead>
           <tbody>
             {items.map((item) => (
-              <tr key={item.id}>
-                <td>{item.name}</td><td><code>{item.slug}</code></td>
-                <td><div className="admin-reader-actions">
-                  <Button className="taxonomy-edit-button" disabled={busy} onClick={() => openEdit(item)} size="sm" type="button" variant="secondary">改名</Button>
-                  <Button className="taxonomy-delete-button" disabled={busy} onClick={() => void remove(item)} size="sm" type="button" variant="danger">删除</Button>
+              <tr className={ADMIN_TABLE_ROW_CLASS} key={item.id}>
+                <td className={ADMIN_TABLE_CELL_CLASS}>{item.name}</td><td className={ADMIN_TABLE_CELL_CLASS}><code>{item.slug}</code></td>
+                <td className={ADMIN_TABLE_CELL_CLASS}><div className={ADMIN_TABLE_ACTIONS_CLASS}>
+                  <TextActionButton disabled={busy} onClick={() => openEdit(item)} variant="primary">改名</TextActionButton>
+                  <TextActionButton disabled={busy} onClick={() => void remove(item)} variant="danger">删除</TextActionButton>
                 </div></td>
               </tr>
             ))}
-            {items.length === 0 ? <tr><td colSpan={3}>暂无{typeLabel}。</td></tr> : null}
+            {items.length === 0 ? <tr className={ADMIN_TABLE_ROW_CLASS}><td className={ADMIN_TABLE_CELL_CLASS} colSpan={3}>暂无{typeLabel}。</td></tr> : null}
           </tbody>
         </table>
       </div>

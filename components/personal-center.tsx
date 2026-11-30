@@ -152,36 +152,39 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
       <GlassCard className="p-8" variant="admin">
         <div className="personal-center">
           <aside className="personal-profile-summary">
-        <Button
-          ref={avatarButtonRef}
-          aria-label="更换头像"
-          className="personal-avatar"
-          variant="secondary"
-          onClick={() => setAvatarOpen(true)}
-          type="button"
-        >
-          {profile.avatarKey ? (
-            <Image
-              alt="个人头像"
-              height={104}
-              src="/api/auth/avatar"
-              unoptimized
-              width={104}
-            />
-          ) : (
-            <CircleUserRound aria-hidden="true" size={58} strokeWidth={1.2} />
-          )}
-          <span aria-hidden="true">+</span>
-        </Button>
-        <h2>{profile.displayName || "未设置昵称"}</h2>
-        <dl>
-          <div><dt>邮箱</dt><dd>{profile.email}</dd></div>
-          <div><dt>手机号</dt><dd>{profile.phone || "-"}</dd></div>
-          <div><dt>性别</dt><dd>{profile.gender ? genderLabels[profile.gender] : "-"}</dd></div>
-          <div><dt>个人介绍</dt><dd className="personal-introduction">{profile.introduction || "-"}</dd></div>
-          <div><dt>角色</dt><dd>{profile.role === "admin" ? "管理员" : "读者"}</dd></div>
-          <div><dt>创建日期</dt><dd>{new Date(profile.createdAt).toLocaleDateString("zh-CN")}</dd></div>
-        </dl>
+            <div className="personal-profile-summary-content flex flex-col items-start gap-3">
+              <button
+                ref={avatarButtonRef}
+                aria-label="更换头像"
+                className="personal-avatar group relative !w-16 !h-16 !rounded-full aspect-square shrink-0 overflow-hidden flex items-center justify-center bg-emerald-900/10 border border-[#1B4332]/15 cursor-pointer select-none"
+                onClick={() => setAvatarOpen(true)}
+                title="点击更换头像"
+                type="button"
+              >
+                {profile.avatarKey ? (
+                  <Image
+                    alt="个人头像"
+                    className="w-full h-full object-cover !rounded-full"
+                    height={104}
+                    src="/api/auth/avatar"
+                    unoptimized
+                    width={104}
+                  />
+                ) : (
+                  <CircleUserRound aria-hidden="true" className="w-8 h-8 text-[#1B4332] shrink-0" strokeWidth={1.2} />
+                )}
+                <span aria-hidden="true" className="absolute inset-0 bg-[#1B4332]/65 text-white text-[11px] font-medium flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">更换</span>
+              </button>
+              <h2>{profile.displayName || "未设置昵称"}</h2>
+              <dl className="w-full">
+                <div><dt>邮箱</dt><dd>{profile.email}</dd></div>
+                <div><dt>手机号</dt><dd>{profile.phone || "-"}</dd></div>
+                <div><dt>性别</dt><dd>{profile.gender ? genderLabels[profile.gender] : "-"}</dd></div>
+                <div><dt>个人介绍</dt><dd className="personal-introduction">{profile.introduction || "-"}</dd></div>
+                <div><dt>角色</dt><dd>{profile.role === "admin" ? "管理员" : "读者"}</dd></div>
+                <div><dt>创建日期</dt><dd>{new Date(profile.createdAt).toLocaleDateString("zh-CN")}</dd></div>
+              </dl>
+            </div>
           </aside>
           <div className="personal-profile-editor">
         {!forcePasswordChange ? <Tabs

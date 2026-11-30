@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { Search, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { FORM_CONTROL_CLASS, FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
+import { TextActionButton } from "@/components/ui/TextActionButton";
+import { ADMIN_TABLE_ACTIONS_CLASS, ADMIN_TABLE_CELL_CLASS, ADMIN_TABLE_CLASS, ADMIN_TABLE_CONTAINER_CLASS, ADMIN_TABLE_HEAD_CLASS, ADMIN_TABLE_HEADER_CELL_CLASS, ADMIN_TABLE_ROW_CLASS } from "@/components/ui/AdminDataTable";
 
 type Reader = {
   id: string;
@@ -186,19 +188,19 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         {notice ? <p className="account-notice" role="status">{notice}</p> : null}
         {readers.length === 0 ? <p className="form-help">暂无匹配的读者账号。</p> : (
-          <div className="admin-reader-table-wrap"><table className="admin-reader-table">
-            <thead><tr><th>昵称</th><th>登录邮箱</th><th>账号状态</th><th>创建日期</th><th>操作</th></tr></thead>
-            <tbody>{readers.map((reader) => <tr key={reader.id}>
-              <td>{reader.displayName || "未设置"}</td><td>{reader.email}</td>
-              <td>{reader.delFlag ? "已删除" : reader.status === "active" ? "正常" : "停用"}</td>
-              <td>{new Date(reader.createdAt).toLocaleDateString("zh-CN")}</td>
-              <td className="admin-reader-actions">
-                {reader.delFlag ? <Button disabled={busyId === reader.id} onClick={() => void restore(reader)} size="sm" type="button" variant="primary">恢复</Button> : <>
-                  <Button onClick={() => setEditing(reader)} size="sm" type="button" variant="secondary">编辑</Button>
-                  <Button disabled={busyId === reader.id} onClick={() => void resetPassword(reader)} size="sm" type="button" variant="neutral">重置密码</Button>
-                  <Button onClick={() => { setDeleteReason(""); setDeleting(reader); }} size="sm" type="button" variant="danger">删除</Button>
+          <div className={ADMIN_TABLE_CONTAINER_CLASS}><table className={ADMIN_TABLE_CLASS}>
+            <thead className={ADMIN_TABLE_HEAD_CLASS}><tr>{["昵称", "登录邮箱", "账号状态", "创建日期", "操作"].map((label) => <th className={ADMIN_TABLE_HEADER_CELL_CLASS} key={label}>{label}</th>)}</tr></thead>
+            <tbody>{readers.map((reader) => <tr className={ADMIN_TABLE_ROW_CLASS} key={reader.id}>
+              <td className={ADMIN_TABLE_CELL_CLASS}>{reader.displayName || "未设置"}</td><td className={ADMIN_TABLE_CELL_CLASS}>{reader.email}</td>
+              <td className={ADMIN_TABLE_CELL_CLASS}>{reader.delFlag ? "已删除" : reader.status === "active" ? "正常" : "停用"}</td>
+              <td className={ADMIN_TABLE_CELL_CLASS}>{new Date(reader.createdAt).toLocaleDateString("zh-CN")}</td>
+              <td className={ADMIN_TABLE_CELL_CLASS}><div className={ADMIN_TABLE_ACTIONS_CLASS}>
+                {reader.delFlag ? <TextActionButton disabled={busyId === reader.id} onClick={() => void restore(reader)} variant="primary">恢复</TextActionButton> : <>
+                  <TextActionButton onClick={() => setEditing(reader)} variant="primary">编辑</TextActionButton>
+                  <TextActionButton disabled={busyId === reader.id} onClick={() => void resetPassword(reader)} variant="secondary">重置密码</TextActionButton>
+                  <TextActionButton onClick={() => { setDeleteReason(""); setDeleting(reader); }} variant="danger">删除</TextActionButton>
                 </>}
-              </td>
+              </div></td>
             </tr>)}</tbody>
           </table></div>
         )}

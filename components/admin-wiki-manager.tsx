@@ -4,6 +4,8 @@ import { useState, type FormEvent } from "react";
 import { FilePlus, GitMerge } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { FORM_CONTROL_CLASS, FORM_LABEL_CLASS, FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
+import { TextActionButton } from "@/components/ui/TextActionButton";
+import { ADMIN_TABLE_ACTIONS_CLASS, ADMIN_TABLE_CELL_CLASS, ADMIN_TABLE_CLASS, ADMIN_TABLE_CONTAINER_CLASS, ADMIN_TABLE_HEAD_CLASS, ADMIN_TABLE_HEADER_CELL_CLASS, ADMIN_TABLE_ROW_CLASS } from "@/components/ui/AdminDataTable";
 
 type WikiVersion = {
   id: string;
@@ -186,24 +188,39 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
 
       <section className="admin-article-list">
         <h2>Wiki 页面</h2>
-        {pages.length === 0 ? <p className="form-help">暂无 Wiki 页面。</p> : pages.map((page) => (
-          <article className="admin-article-row rounded-xl bg-white/65 border border-zinc-200/80 p-4 hover:border-[#1B4332]/30 transition-colors" key={page.id}>
-            <div className="admin-article-meta"><span>{page.slug}</span><span>{page.state === "merged" ? `已合并至 ${page.redirectTo ?? "目标主题"}` : page.current?.status === "published" ? "当前公开" : "尚未公开"}</span></div>
-            <h3>{page.current?.title ?? page.versions.find(({ status }) => status === "draft")?.title ?? page.slug}</h3>
-            <div className="admin-article-actions">
-              {page.state === "active" ? <button className="button-secondary rounded-lg" disabled={busy} onClick={() => void editPage(page)} type="button">编辑</button> : null}
-              {page.current?.status === "published" ? <button className="button-secondary rounded-lg" disabled={busy} onClick={() => {
-                const current = page.versions.find(({ status }) => status === "published");
-                if (current) setSelectedPreview({ slug: page.slug, version: current });
-              }} type="button">查看公开内容</button> : null}
-              {page.state === "active" && page.versions.some(({ status }) => status === "draft") ? <button className="button-secondary" disabled={busy} onClick={() => {
-                const draft = page.versions.find(({ status }) => status === "draft");
-                if (draft) setSelectedPreview({ slug: page.slug, version: draft });
-              }} type="button">预览待发布草稿</button> : null}
-            </div>
-            {page.versions.some(({ status }) => status === "draft") ? <p className="form-help">有一份待发布草稿</p> : null}
-          </article>
-        ))}
+        {pages.length === 0 ? <p className="form-help">暂无 Wiki 页面。</p> : (
+          <div className={ADMIN_TABLE_CONTAINER_CLASS}>
+            <table className={ADMIN_TABLE_CLASS}>
+              <thead className={ADMIN_TABLE_HEAD_CLASS}>
+                <tr>{["标题", "标识", "状态", "备注/草稿", "操作"].map((label) => <th className={ADMIN_TABLE_HEADER_CELL_CLASS} key={label}>{label}</th>)}</tr>
+              </thead>
+              <tbody>
+                {pages.map((page) => {
+                  const draft = page.versions.find(({ status }) => status === "draft");
+                  const current = page.versions.find(({ status }) => status === "published");
+                  const title = page.current?.title ?? draft?.title ?? page.slug;
+                  const status = page.state === "merged" ? "已合并" : page.current?.status === "published" ? "已公开" : "未公开";
+                  const note = page.state === "merged" ? `跳转至 ${page.redirectTo ?? "目标主题"}` : draft ? "有一份待发布草稿" : "-";
+                  return (
+                    <tr className={ADMIN_TABLE_ROW_CLASS} key={page.id}>
+                      <td className={ADMIN_TABLE_CELL_CLASS}>{title}</td>
+                      <td className={`${ADMIN_TABLE_CELL_CLASS} whitespace-nowrap`}>{page.slug}</td>
+                      <td className={`${ADMIN_TABLE_CELL_CLASS} whitespace-nowrap`}>{status}</td>
+                      <td className={ADMIN_TABLE_CELL_CLASS}>{note}</td>
+                      <td className={ADMIN_TABLE_CELL_CLASS}>
+                        <div className={ADMIN_TABLE_ACTIONS_CLASS}>
+                          {page.state === "active" ? <TextActionButton disabled={busy} onClick={() => void editPage(page)} variant="primary">编辑</TextActionButton> : null}
+                          {current ? <TextActionButton disabled={busy} onClick={() => setSelectedPreview({ slug: page.slug, version: current })} variant="secondary">查看公开内容</TextActionButton> : null}
+                          {page.state === "active" && draft ? <TextActionButton disabled={busy} onClick={() => setSelectedPreview({ slug: page.slug, version: draft })} variant="secondary">预览待发布草稿</TextActionButton> : null}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {editorOpen ? <dialog aria-label={editingSlug ? `编辑 Wiki 页面 ${editingSlug}` : "新建 Wiki 页面"} aria-modal="true" className="admin-reader-dialog" open>
