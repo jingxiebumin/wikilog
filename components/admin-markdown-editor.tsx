@@ -7,6 +7,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { FORM_CONTROL_CLASS, FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
 import type { ArticleContent } from "@/lib/content";
 import { articleContentToMarkdown, markdownToRichText } from "@/lib/articles/markdown-document";
+import { toast } from "@/components/toast";
 
 type Option = { slug: string; name: string };
 type Draft = { title: string; markdown: string; summary: string; category: string; tags: string[]; publishedAt: string };
@@ -161,7 +162,7 @@ export function AdminMarkdownEditor({ categories, tags, initialArticle }: { cate
       }
       setPublishOpen(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "发布失败，请稍后重试。");
+      toast.error(caught instanceof Error ? caught.message : "发布失败，请稍后重试。");
     } finally {
       setBusy(false);
     }

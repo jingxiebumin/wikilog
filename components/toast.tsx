@@ -1,162 +1,98 @@
-/**
- * Toast 通知组件
- * 支持 success/error/info/warning 四种类型，自动消失，支持手动关闭
- */
+"use client";
 
-'use client';
+import { createPortal } from "react-dom";
+import { Check, Info, TriangleAlert, X } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
-import React, { useCallback, useContext, createContext, useState, useEffect } from 'react';
-import styles from './toast.module.css';
+export type ToastType = "success" | "primary" | "warning" | "info" | "error";
+export type ToastOptions = { duration?: number };
+type ToastItem = { id: number; type: ToastType; message: string; duration: number; exiting: boolean };
 
-export type ToastType = 'success' | 'error' | 'info' | 'warning';
+let nextId = 0;
+let items: ToastItem[] = [];
+let listeners: Array<() => void> = [];
+const timers = new Map<number, ReturnType<typeof setTimeout>>();
+const emptyItems: ToastItem[] = [];
 
-export interface ToastMessage {
-  id: string;
-  type: ToastType;
-  message: string;
-  duration?: number;
+function publish() {
+  listeners.forEach((listener) => listener());
 }
 
-interface ToastContextType {
-  show: (type: ToastType, message: string, duration?: number) => void;
-  dismiss: (id: string) => void;
+function subscribe(listener: () => void) {
+  listeners = [...listeners, listener];
+  return () => { listeners = listeners.filter((current) => current !== listener); };
 }
 
-export const ToastContext = createContext<ToastContextType | undefined>(undefined);
+const getSnapshot = () => items;
+const getServerSnapshot = () => emptyItems;
 
-/**
- * Toast 提供者组件
- * 应该在应用根部使用，管理全局 Toast 状态
- */
-export function ToastProvider({ children }: { children: React.ReactNode }) {
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
-
-  const show = useCallback((type: ToastType, message: string, duration = 3000) => {
-    const id = `toast-${Date.now()}`;
-    const toast: ToastMessage = { id, type, message, duration };
-
-    setToasts((prev) => [...prev, toast]);
-
-    // 自动消失
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, duration);
-  }, []);
-
-  const dismiss = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
-
-  return (
-    <ToastContext.Provider value={{ show, dismiss }}>
-      {children}
-      <div className={styles.container}>
-        {toasts.map((toast) => (
-          <Toast
-            key={toast.id}
-            {...toast}
-            onClose={() => dismiss(toast.id)}
-          />
-        ))}
-      </div>
-    </ToastContext.Provider>
-  );
-}
-
-/**
- * 使用 Toast 的 hook
- */
-export function useToast() {
-  const context = useContext(ToastContext);
-  if (!context) {
-    throw new Error('useToast must be used within ToastProvider');
+function dismiss(id: number) {
+  const timer = timers.get(id);
+  if (timer) clearTimeout(timer);
+  const current = items.find((item) => item.id === id);
+  if (current && !current.exiting) {
+    items = items.map((item) => item.id === id ? { ...item, exiting: true } : item);
+    publish();
+    timers.set(id, setTimeout(() => dismiss(id), 300));
+    return;
   }
-  return context;
+  timers.delete(id);
+  items = items.filter((item) => item.id !== id);
+  publish();
 }
 
-/**
- * 单个 Toast 组件
- */
-interface ToastProps {
-  type: ToastType;
-  message: string;
-  duration?: number;
-  onClose: () => void;
+function show(type: ToastType, message: string, options: ToastOptions | number = {}) {
+  const duration = typeof options === "number" ? options : options.duration ?? 3000;
+  const id = ++nextId;
+  items = [...items, { id, type, message, duration, exiting: false }];
+  publish();
+  timers.set(id, setTimeout(() => {
+    items = items.map((item) => item.id === id ? { ...item, exiting: true } : item);
+    publish();
+    timers.set(id, setTimeout(() => dismiss(id), 300));
+  }, duration));
+  return id;
 }
 
-function Toast({ type, message, duration = 3000, onClose }: ToastProps) {
-  const [isExiting, setIsExiting] = useState(false);
+export const toast = {
+  show,
+  success: (message: string, options?: ToastOptions | number) => show("success", message, options),
+  primary: (message: string, options?: ToastOptions | number) => show("primary", message, options),
+  warning: (message: string, options?: ToastOptions | number) => show("warning", message, options),
+  info: (message: string, options?: ToastOptions | number) => show("info", message, options),
+  error: (message: string, options?: ToastOptions | number) => show("error", message, options),
+};
+
+const appearance: Record<ToastType, { className: string; Icon: typeof Check }> = {
+  success: { className: "bg-[#ECFDF5]/95 border-emerald-300/80 text-[#1B4332]", Icon: Check },
+  primary: { className: "bg-teal-50/95 border-teal-300/80 text-teal-800", Icon: Info },
+  warning: { className: "bg-amber-50/95 border-amber-300/80 text-amber-800", Icon: TriangleAlert },
+  info: { className: "bg-white/92 border-zinc-200/90 text-zinc-700", Icon: Info },
+  error: { className: "bg-rose-50/95 border-rose-300/80 text-rose-700", Icon: X },
+};
+
+export function ToastProvider({ children }: { children: React.ReactNode }) {
+  const toasts = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsExiting(true);
-      setTimeout(onClose, 300); // 动画时间
-    }, duration);
+    setMounted(true);
+  }, []);
 
-    return () => clearTimeout(timer);
-  }, [duration, onClose]);
-
-  const icons: Record<ToastType, string> = {
-    success: '✓',
-    error: '⚠️',
-    info: 'ℹ️',
-    warning: '⚡',
-  };
-
-  const closeHandler = () => {
-    setIsExiting(true);
-    setTimeout(onClose, 300);
-  };
-
-  return (
-    <div
-      className={`${styles.toast} ${styles[`toast-${type}`]} ${
-        isExiting ? styles.exiting : ''
-      }`}
-      role={type === 'error' ? 'alert' : 'status'}
-      aria-live={type === 'error' ? 'assertive' : 'polite'}
-      aria-atomic="true"
-    >
-      <span className={styles.icon} aria-hidden="true">
-        {icons[type]}
-      </span>
-      <span className={styles.message}>{message}</span>
-      <button
-        className={styles.close}
-        onClick={closeHandler}
-        aria-label="关闭提示"
-        type="button"
-      >
-        ✕
-      </button>
-    </div>
-  );
-}
-
-/**
- * 便捷方法：显示成功提示
- */
-export function showSuccessToast(message: string, duration = 3000) {
-  return { type: 'success' as const, message, duration };
-}
-
-/**
- * 便捷方法：显示错误提示
- */
-export function showErrorToast(message: string, duration = 3000) {
-  return { type: 'error' as const, message, duration };
-}
-
-/**
- * 便捷方法：显示信息提示
- */
-export function showInfoToast(message: string, duration = 3000) {
-  return { type: 'info' as const, message, duration };
-}
-
-/**
- * 便捷方法：显示警告提示
- */
-export function showWarningToast(message: string, duration = 3000) {
-  return { type: 'warning' as const, message, duration };
+  return <>
+    {children}
+    {mounted ? createPortal(
+      <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[100] flex flex-col items-center gap-2.5 pointer-events-none" aria-live="polite">
+        {toasts.map(({ id, type, message, exiting }) => {
+          const { className, Icon } = appearance[type];
+          return <div key={id} className={`pointer-events-auto inline-flex max-w-[calc(100vw-2rem)] items-center gap-2.5 px-4 py-2.5 rounded-xl border backdrop-blur-md shadow-md text-sm font-medium transition-all duration-300 ${className} ${exiting ? "-translate-y-2 opacity-0" : "animate-[toast-enter_300ms_ease-out] translate-y-0 opacity-100"}`} role={type === "error" ? "alert" : "status"}>
+            <Icon aria-hidden="true" className="h-4 w-4 shrink-0" strokeWidth={2} />
+            <span>{message}</span>
+            <button aria-label="关闭提示" className="ml-1 inline-flex h-5 w-5 items-center justify-center rounded hover:bg-black/5" onClick={() => dismiss(id)} type="button"><X aria-hidden="true" className="h-3.5 w-3.5" /></button>
+          </div>;
+        })}
+      </div>,
+      document.body,
+    ) : null}
+  </>;
 }

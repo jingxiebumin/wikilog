@@ -1,16 +1,15 @@
 "use client";
 
 import { useState } from "react";
+import { toast } from "@/components/toast";
 import { Bookmark, BookmarkCheck } from "lucide-react";
 
 export function FavoriteButton({ slug, initialFavorite }: { slug: string; initialFavorite: boolean }) {
   const [favorited, setFavorited] = useState(initialFavorite);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
   async function toggle() {
     setBusy(true);
-    setError("");
     try {
       const response = await fetch(`/api/favorites/${encodeURIComponent(slug)}`, {
         method: favorited ? "DELETE" : "POST",
@@ -22,7 +21,7 @@ export function FavoriteButton({ slug, initialFavorite }: { slug: string; initia
       }
       setFavorited(!favorited);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "收藏操作暂时无法完成。");
+      toast.error(caught instanceof Error ? caught.message : "收藏操作暂时无法完成。");
     } finally {
       setBusy(false);
     }
@@ -34,7 +33,6 @@ export function FavoriteButton({ slug, initialFavorite }: { slug: string; initia
         {favorited ? <BookmarkCheck aria-hidden="true" size={16} /> : <Bookmark aria-hidden="true" size={16} />}
         <span>{favorited ? "已收藏" : "收藏"}</span>
       </button>
-      {error ? <span className="form-error" role="alert">{error}</span> : null}
     </div>
   );
 }

@@ -12,6 +12,11 @@
 @source "../lib";
 @source "../*.{ts,tsx}";
 
+@keyframes toast-enter {
+  from { opacity: 0; transform: translateY(-0.5rem); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .thin-scrollbar {
   scrollbar-width: thin;
   scrollbar-color: rgba(161, 161, 170, 0.35) transparent;

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { SiteShell } from "@/components/site-shell";
 import { PelicanBackground } from "@/components/PelicanBackground";
+import { ToastProvider } from "@/components/toast";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -18,7 +19,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="zh-CN">
       <body>
         <PelicanBackground opacity={0.42} fixed={true} />
-        <SiteShell>{children}</SiteShell>
+        <ToastProvider><SiteShell>{children}</SiteShell></ToastProvider>
       </body>
     </html>
   );

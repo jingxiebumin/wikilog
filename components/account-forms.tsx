@@ -1,12 +1,13 @@
 "use client";
 
 import type { FormEvent } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { RotateCcw, Save } from "lucide-react";
 import { PasswordInput } from "@/components/password-input";
 import { Button } from "@/components/ui/Button";
 import { FIELD_ERROR_CLASS, FORM_CONTROL_CLASS, FORM_LABEL_CLASS, READ_ONLY_CONTROL_CLASS } from "@/components/ui/FormControls";
+import { toast } from "@/components/toast";
 
 const passwordError = (value: string) => value.length < 9 ? "密码至少需要 9 位。" : value.length > 200 ? "密码不能超过 200 位。" : "";
 const emailError = (value: string) => {
@@ -37,21 +38,12 @@ const jsonRequest = async (url: string, body: Record<string, string>) => {
   return payload;
 };
 
-function FormError({ message }: { message: string }) {
-  return message ? (
-    <p className="form-error" role="alert">
-      <span>⚠️</span>
-      {message}
-    </p>
-  ) : null;
-}
-
 export function LoginForm({ initialError = "" }: { initialError?: string }) {
   const router = useRouter();
-  const [error, setError] = useState(initialError);
   const [emailFieldError, setEmailFieldError] = useState("");
   const [passwordFieldError, setPasswordFieldError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  useEffect(() => { if (initialError) toast.error(initialError); }, [initialError]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -60,7 +52,6 @@ export function LoginForm({ initialError = "" }: { initialError?: string }) {
     const password = formValue(form, "password");
     const nextEmailError = emailError(email);
     const nextPasswordError = passwordError(password);
-    setError("");
     setEmailFieldError(nextEmailError);
     setPasswordFieldError(nextPasswordError);
     if (nextEmailError || nextPasswordError) return;
@@ -70,7 +61,7 @@ export function LoginForm({ initialError = "" }: { initialError?: string }) {
       router.replace(result.user?.passwordResetRequired ? "/account/password" : "/");
       router.refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "登录无法完成，请稍后重试。");
+      toast.error(caught instanceof Error ? caught.message : "登录无法完成，请稍后重试。");
     } finally {
       setSubmitting(false);
     }
@@ -78,7 +69,6 @@ export function LoginForm({ initialError = "" }: { initialError?: string }) {
 
   return (
     <form autoComplete="on" className="account-form" onSubmit={submit}>
-      <FormError message={error} />
       <label className="form-field" htmlFor="login-email"><span className={FORM_LABEL_CLASS}>邮箱</span><input className={FORM_CONTROL_CLASS} aria-describedby={emailFieldError ? "login-email-error" : undefined} aria-invalid={Boolean(emailFieldError)} autoComplete="username" id="login-email" name="email" onBlur={(event) => setEmailFieldError(emailError(event.currentTarget.value))} onChange={() => setEmailFieldError("")} placeholder="name@example.com" required type="email" /></label>
       {emailFieldError ? <span className={FIELD_ERROR_CLASS} id="login-email-error" role="alert">{emailFieldError}</span> : null}
       <PasswordInput autoComplete="current-password" error={passwordFieldError} label="密码" name="password" onBlur={(event) => setPasswordFieldError(passwordError(event.currentTarget.value))} onChange={() => setPasswordFieldError("")} placeholder="至少 9 位密码" required />
@@ -89,12 +79,12 @@ export function LoginForm({ initialError = "" }: { initialError?: string }) {
 
 export function RegisterForm({ initialError = "" }: { initialError?: string }) {
   const router = useRouter();
-  const [error, setError] = useState(initialError);
   const [displayNameFieldError, setDisplayNameFieldError] = useState("");
   const [emailFieldError, setEmailFieldError] = useState("");
   const [passwordFieldError, setPasswordFieldError] = useState("");
   const [confirmationFieldError, setConfirmationFieldError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  useEffect(() => { if (initialError) toast.error(initialError); }, [initialError]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -107,7 +97,6 @@ export function RegisterForm({ initialError = "" }: { initialError?: string }) {
     const nextEmailError = emailError(email);
     const nextPasswordError = passwordError(password);
     const nextConfirmationError = confirmationError(password, confirmation);
-    setError("");
     setDisplayNameFieldError(nextDisplayNameError);
     setEmailFieldError(nextEmailError);
     setPasswordFieldError(nextPasswordError);
@@ -119,7 +108,7 @@ export function RegisterForm({ initialError = "" }: { initialError?: string }) {
       router.replace("/");
       router.refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "注册无法完成，请稍后重试。");
+      toast.error(caught instanceof Error ? caught.message : "注册无法完成，请稍后重试。");
     } finally {
       setSubmitting(false);
     }
@@ -127,7 +116,6 @@ export function RegisterForm({ initialError = "" }: { initialError?: string }) {
 
   return (
     <form autoComplete="on" className="account-form" onSubmit={submit}>
-      <FormError message={error} />
       <label className="form-field" htmlFor="register-display-name"><span className={FORM_LABEL_CLASS}>昵称</span><input className={FORM_CONTROL_CLASS} aria-describedby={displayNameFieldError ? "register-display-name-error" : undefined} aria-invalid={Boolean(displayNameFieldError)} id="register-display-name" maxLength={80} name="displayName" onBlur={(event) => setDisplayNameFieldError(displayNameError(event.currentTarget.value))} onChange={() => setDisplayNameFieldError("")} placeholder="怎么称呼您" required /></label>
       {displayNameFieldError ? <span className={FIELD_ERROR_CLASS} id="register-display-name-error" role="alert">{displayNameFieldError}</span> : null}
       <label className="form-field" htmlFor="register-email"><span className={FORM_LABEL_CLASS}>邮箱</span><input className={FORM_CONTROL_CLASS} aria-describedby={emailFieldError ? "register-email-error" : undefined} aria-invalid={Boolean(emailFieldError)} autoComplete="email" id="register-email" maxLength={320} name="email" onBlur={(event) => setEmailFieldError(emailError(event.currentTarget.value))} onChange={() => setEmailFieldError("")} placeholder="name@example.com" required type="email" /></label>
@@ -141,11 +129,11 @@ export function RegisterForm({ initialError = "" }: { initialError?: string }) {
 
 export function PasswordForm({ initialError = "", requireDisplayName = false }: { initialError?: string; requireDisplayName?: boolean }) {
   const router = useRouter();
-  const [error, setError] = useState(initialError);
   const [currentPasswordError, setCurrentPasswordError] = useState("");
   const [passwordFieldError, setPasswordFieldError] = useState("");
   const [confirmationFieldError, setConfirmationFieldError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  useEffect(() => { if (initialError) toast.error(initialError); }, [initialError]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -158,12 +146,11 @@ export function PasswordForm({ initialError = "", requireDisplayName = false }: 
     const nextDisplayNameError = requireDisplayName ? displayNameError(displayName) : "";
     const nextPasswordError = passwordError(password);
     const nextConfirmationError = confirmationError(password, confirmation);
-    setError("");
     setCurrentPasswordError(nextCurrentPasswordError);
     setPasswordFieldError(nextPasswordError);
     setConfirmationFieldError(nextConfirmationError);
     if (nextCurrentPasswordError || nextDisplayNameError || nextPasswordError || nextConfirmationError) {
-      if (nextDisplayNameError) setError(nextDisplayNameError);
+      if (nextDisplayNameError) toast.error(nextDisplayNameError);
       return;
     }
     setSubmitting(true);
@@ -172,7 +159,7 @@ export function PasswordForm({ initialError = "", requireDisplayName = false }: 
       router.replace("/account");
       router.refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "密码修改无法完成，请稍后重试。");
+      toast.error(caught instanceof Error ? caught.message : "密码修改无法完成，请稍后重试。");
     } finally {
       setSubmitting(false);
     }
@@ -180,19 +167,17 @@ export function PasswordForm({ initialError = "", requireDisplayName = false }: 
 
   return (
     <form autoComplete="on" className="account-form" onSubmit={submit}>
-      <FormError message={error} />
       {requireDisplayName ? <label className="form-field" htmlFor="first-login-display-name"><span className={FORM_LABEL_CLASS}>昵称</span><input className={FORM_CONTROL_CLASS} autoComplete="nickname" id="first-login-display-name" maxLength={80} name="displayName" placeholder="设置昵称" required /></label> : null}
       <PasswordInput autoComplete="current-password" error={currentPasswordError} label="当前密码" name="currentPassword" onBlur={(event) => setCurrentPasswordError(requiredError(event.currentTarget.value, "当前密码"))} onChange={() => setCurrentPasswordError("")} placeholder="输入当前密码" required />
       <PasswordInput autoComplete="new-password" error={passwordFieldError} label="新密码" name="password" minLength={9} onBlur={(event) => setPasswordFieldError(passwordError(event.currentTarget.value))} onChange={() => setPasswordFieldError("")} placeholder="至少 9 位密码" required />
       <PasswordInput autoComplete="new-password" error={confirmationFieldError} label="确认新密码" name="confirmation" onBlur={(event) => { const password = formValue(event.currentTarget.form as HTMLFormElement, "password"); setConfirmationFieldError(confirmationError(password, event.currentTarget.value)); }} onChange={() => setConfirmationFieldError("")} placeholder="再次输入新密码" required />
-      <div className="profile-form-actions flex items-center gap-3 pt-2"><Button disabled={submitting} icon={<Save className="w-3.5 h-3.5 shrink-0" />} type="submit">{submitting ? "保存中…" : "保存"}</Button><Button icon={<RotateCcw className="w-3.5 h-3.5 shrink-0" />} variant="neutral" disabled={submitting} onClick={() => { setError(""); setCurrentPasswordError(""); setPasswordFieldError(""); setConfirmationFieldError(""); }} type="reset">重置</Button></div>
+      <div className="profile-form-actions flex items-center gap-3 pt-2"><Button disabled={submitting} icon={<Save className="w-3.5 h-3.5 shrink-0" />} type="submit">{submitting ? "保存中…" : "保存"}</Button><Button icon={<RotateCcw className="w-3.5 h-3.5 shrink-0" />} variant="neutral" disabled={submitting} onClick={() => { setCurrentPasswordError(""); setPasswordFieldError(""); setConfirmationFieldError(""); }} type="reset">重置</Button></div>
     </form>
   );
 }
 
 export function EmailForm({ currentEmail }: { currentEmail: string }) {
   const router = useRouter();
-  const [error, setError] = useState("");
   const [emailFieldError, setEmailFieldError] = useState("");
   const [currentPasswordError, setCurrentPasswordError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -204,16 +189,16 @@ export function EmailForm({ currentEmail }: { currentEmail: string }) {
     const currentPassword = formValue(form, "currentPassword");
     const nextEmailError = emailError(email);
     const nextCurrentPasswordError = requiredError(currentPassword, "当前密码");
-    setError("");
     setEmailFieldError(nextEmailError);
     setCurrentPasswordError(nextCurrentPasswordError);
     if (nextEmailError || nextCurrentPasswordError) return;
     setSubmitting(true);
     try {
       await jsonRequest("/api/auth/email", { currentPassword, email });
+      toast.success("邮箱已更新，请使用新邮箱登录。");
       router.replace("/login");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "邮箱修改无法完成，请稍后重试。");
+      toast.error(caught instanceof Error ? caught.message : "邮箱修改无法完成，请稍后重试。");
     } finally {
       setSubmitting(false);
     }
@@ -221,12 +206,11 @@ export function EmailForm({ currentEmail }: { currentEmail: string }) {
 
   return (
     <form autoComplete="on" className="account-form" onSubmit={submit}>
-      <FormError message={error} />
       <label className="form-field" htmlFor="current-email"><span className={FORM_LABEL_CLASS}>当前邮箱</span><input className={`${FORM_CONTROL_CLASS} ${READ_ONLY_CONTROL_CLASS}`} id="current-email" readOnly value={currentEmail} /></label>
       <PasswordInput autoComplete="current-password" error={currentPasswordError} label="当前密码" name="currentPassword" onBlur={(event) => setCurrentPasswordError(requiredError(event.currentTarget.value, "当前密码"))} onChange={() => setCurrentPasswordError("")} placeholder="输入当前密码" required />
       <label className="form-field" htmlFor="new-email"><span className={FORM_LABEL_CLASS}>新邮箱</span><input className={FORM_CONTROL_CLASS} aria-describedby={emailFieldError ? "new-email-error" : undefined} aria-invalid={Boolean(emailFieldError)} autoComplete="email" id="new-email" name="email" onBlur={(event) => setEmailFieldError(emailError(event.currentTarget.value))} onChange={() => setEmailFieldError("")} placeholder="new-name@example.com" required type="email" /></label>
       {emailFieldError ? <span className={FIELD_ERROR_CLASS} id="new-email-error" role="alert">{emailFieldError}</span> : null}
-      <div className="profile-form-actions flex items-center gap-3 pt-2"><Button disabled={submitting} icon={<Save className="w-3.5 h-3.5 shrink-0" />} type="submit">{submitting ? "保存中…" : "保存"}</Button><Button icon={<RotateCcw className="w-3.5 h-3.5 shrink-0" />} variant="neutral" disabled={submitting} onClick={() => { setError(""); setEmailFieldError(""); setCurrentPasswordError(""); }} type="reset">重置</Button></div>
+      <div className="profile-form-actions flex items-center gap-3 pt-2"><Button disabled={submitting} icon={<Save className="w-3.5 h-3.5 shrink-0" />} type="submit">{submitting ? "保存中…" : "保存"}</Button><Button icon={<RotateCcw className="w-3.5 h-3.5 shrink-0" />} variant="neutral" disabled={submitting} onClick={() => { setEmailFieldError(""); setCurrentPasswordError(""); }} type="reset">重置</Button></div>
     </form>
   );
 }

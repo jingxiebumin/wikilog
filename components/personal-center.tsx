@@ -10,6 +10,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { RadioGroup } from "@/components/ui/RadioGroup";
 import { Tabs } from "@/components/ui/Tabs";
 import { AVATAR_UPLOAD_CLASS, FORM_CONTROL_CLASS, FORM_LABEL_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
+import { toast } from "@/components/toast";
 
 type Profile = {
   id: string;
@@ -39,8 +40,6 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
   const [phone, setPhone] = useState(initialProfile.phone ?? "");
   const [gender, setGender] = useState(initialProfile.gender ?? "");
   const [introduction, setIntroduction] = useState(initialProfile.introduction ?? "");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [avatarFile, setAvatarFile] = useState<File>();
@@ -55,8 +54,6 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
   async function saveBasics(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitting(true);
-    setError("");
-    setNotice("");
     try {
       const response = await fetch("/api/auth/profile", {
         method: "PATCH",
@@ -70,9 +67,9 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
       setPhone(result.profile.phone ?? "");
       setGender(result.profile.gender ?? "");
       setIntroduction(result.profile.introduction ?? "");
-      setNotice("基本信息已保存。");
+      toast.success("基本信息已保存。");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "资料保存失败，请稍后重试。");
+      toast.error(caught instanceof Error ? caught.message : "资料保存失败，请稍后重试。");
     } finally {
       setSubmitting(false);
     }
@@ -83,8 +80,6 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
     setPhone(profile.phone ?? "");
     setGender(profile.gender ?? "");
     setIntroduction(profile.introduction ?? "");
-    setError("");
-    setNotice("");
   }
 
   const closeAvatarDialog = useCallback(() => {
@@ -141,7 +136,7 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
       closeAvatarDialog();
       router.refresh();
     } catch (caught) {
-      setAvatarError(caught instanceof Error ? caught.message : "头像上传失败，请稍后重试。");
+      toast.error(caught instanceof Error ? caught.message : "头像上传失败，请稍后重试。");
     } finally {
       setAvatarBusy(false);
     }
@@ -195,8 +190,6 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
         /> : null}
         {tab === "basic" ? (
           <form className="account-form personal-profile-form" onSubmit={saveBasics}>
-            {error ? <p className="form-error" role="alert">{error}</p> : null}
-            {notice ? <p className="account-notice" role="status">{notice}</p> : null}
             <label className="form-field" htmlFor="profile-display-name"><span className={FORM_LABEL_CLASS}>昵称</span><input className={FORM_CONTROL_CLASS} id="profile-display-name" maxLength={80} onChange={(event) => setDisplayName(event.target.value)} required value={displayName} /></label>
             <label className="form-field" htmlFor="profile-phone"><span className={FORM_LABEL_CLASS}>手机号</span><input className={FORM_CONTROL_CLASS} autoComplete="tel" id="profile-phone" onChange={(event) => setPhone(event.target.value)} placeholder="中国大陆 11 位号码或 + 国家区号" value={phone} /></label>
             <fieldset className="profile-gender-field"><legend className={FORM_LABEL_CLASS}>性别</legend><RadioGroup name="gender" onValueChange={setGender} options={[{ value: "male", label: "男" }, { value: "female", label: "女" }, { value: "other", label: "其他" }, { value: "undisclosed", label: "不愿透露" }]} value={gender} /></fieldset>
@@ -217,9 +210,7 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
           <form className="account-form" onSubmit={uploadAvatar}>
             <h2 id="avatar-dialog-title">上传头像</h2>
             {avatarError ? (
-              <p className="form-error" role="alert">
-                ⚠️ {avatarError}
-              </p>
+                <p className="form-error" role="alert">{avatarError}</p>
             ) : null}
             <div className="avatar-preview">
               {avatarPreview ? (

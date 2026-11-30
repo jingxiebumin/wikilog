@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { FORM_CONTROL_CLASS, FORM_LABEL_CLASS, FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
 import { TextActionButton } from "@/components/ui/TextActionButton";
 import { ADMIN_TABLE_ACTIONS_CLASS, ADMIN_TABLE_CELL_CLASS, ADMIN_TABLE_CLASS, ADMIN_TABLE_CONTAINER_CLASS, ADMIN_TABLE_HEAD_CLASS, ADMIN_TABLE_HEADER_CELL_CLASS, ADMIN_TABLE_ROW_CLASS } from "@/components/ui/AdminDataTable";
+import { toast } from "@/components/toast";
 
 type WikiVersion = {
   id: string;
@@ -55,8 +56,6 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
   const [selectedPreview, setSelectedPreview] = useState<{ slug: string; version: WikiVersion }>();
   const [mergeOpen, setMergeOpen] = useState(false);
   const [merge, setMerge] = useState({ sourceSlug: "", targetSlug: "" });
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function reloadPages() {
@@ -68,14 +67,10 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
     setEditingSlug(undefined);
     setEditor({ slug: "", title: "", body: "", sourceIds: [], relatedSlugs: [] });
     setEditorOpen(true);
-    setError("");
-    setNotice("");
   }
 
   async function editPage(page: WikiPage) {
     setBusy(true);
-    setError("");
-    setNotice("");
     try {
       const result = await requestJson(`/api/admin/wiki/${encodeURIComponent(page.slug)}`, "GET") as { versions: WikiVersion[] };
       const version = result.versions.find(({ status }) => status === "draft")
@@ -90,7 +85,7 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
       });
       setEditorOpen(true);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "无法读取 Wiki 页面。");
+      toast.error(caught instanceof Error ? caught.message : "无法读取 Wiki 页面。");
     } finally {
       setBusy(false);
     }
@@ -99,8 +94,6 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
   async function saveDraft(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    setError("");
-    setNotice("");
     try {
       const path = editingSlug ? `/api/admin/wiki/${encodeURIComponent(editingSlug)}` : "/api/admin/wiki";
       await requestJson(path, "POST", {
@@ -111,10 +104,10 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
         relatedSlugs: editor.relatedSlugs,
       });
       await reloadPages();
-      setNotice("草稿已保存，公开页面保持不变。");
+      toast.success("草稿已保存，公开页面保持不变。");
       setEditorOpen(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "无法保存 Wiki 草稿。");
+      toast.error(caught instanceof Error ? caught.message : "无法保存 Wiki 草稿。");
     } finally {
       setBusy(false);
     }
@@ -122,12 +115,10 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
 
   async function publish(page: WikiPage, version: WikiVersion) {
     setBusy(true);
-    setError("");
-    setNotice("");
     try {
       await requestJson(`/api/admin/wiki/pages/${encodeURIComponent(page.id)}/versions/${encodeURIComponent(version.id)}/publish`, "POST");
       await reloadPages();
-      setNotice(`“${version.title}”已发布。`);
+      toast.success(`“${version.title}”已发布。`);
       if (selectedPreview?.slug === page.slug) {
         const result = await requestJson(`/api/admin/wiki/${encodeURIComponent(page.slug)}`, "GET") as { versions: WikiVersion[] };
         const version = result.versions.find(({ status }) => status === "published");
@@ -135,7 +126,7 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
         else setSelectedPreview(undefined);
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "无法发布 Wiki 页面。");
+      toast.error(caught instanceof Error ? caught.message : "无法发布 Wiki 页面。");
     } finally {
       setBusy(false);
     }
@@ -144,8 +135,6 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
   async function mergePages(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    setError("");
-    setNotice("");
     try {
       await requestJson("/api/admin/wiki/merge", "POST", merge);
       await reloadPages();
@@ -163,9 +152,9 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
         setMergeOpen(false);
         setEditorOpen(true);
       }
-      setNotice("合并草稿已创建；审核发布前，两个页面仍保持原状。");
+      toast.success("合并草稿已创建；审核发布前，两个页面仍保持原状。");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "无法创建合并草稿。");
+      toast.error(caught instanceof Error ? caught.message : "无法创建合并草稿。");
     } finally {
       setBusy(false);
     }
@@ -183,8 +172,6 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
         <Button icon={<FilePlus className="w-3.5 h-3.5 shrink-0" />} onClick={startNewPage} type="button" variant="primary">创建 Wiki 页面</Button>
         <Button icon={<GitMerge className="w-3.5 h-3.5 shrink-0" />} onClick={() => setMergeOpen(true)} type="button" variant="primary">合并页面</Button>
       </div>
-      {error ? <p className="form-error" role="alert">{error}</p> : null}
-      {notice ? <p className="account-notice" role="status">{notice}</p> : null}
 
       <section className="admin-article-list">
         <h2>Wiki 页面</h2>

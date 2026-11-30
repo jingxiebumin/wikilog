@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { FORM_CONTROL_CLASS, FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
 import { TextActionButton } from "@/components/ui/TextActionButton";
 import { ADMIN_TABLE_ACTIONS_CLASS, ADMIN_TABLE_CELL_CLASS, ADMIN_TABLE_CLASS, ADMIN_TABLE_CONTAINER_CLASS, ADMIN_TABLE_HEAD_CLASS, ADMIN_TABLE_HEADER_CELL_CLASS, ADMIN_TABLE_ROW_CLASS } from "@/components/ui/AdminDataTable";
+import { toast } from "@/components/toast";
 
 type Reader = {
   id: string;
@@ -35,18 +36,16 @@ async function requestJson(url: string, method: string, body?: Record<string, st
 
 function CreateReader({ onCreated }: { onCreated: () => void }) {
   const [email, setEmail] = useState("");
-  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    setError("");
     try {
       await requestJson("/api/admin/readers", "POST", { email });
       setEmail("");
       onCreated();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "创建读者失败。");
+      toast.error(caught instanceof Error ? caught.message : "创建读者失败。");
     } finally {
       setBusy(false);
     }
@@ -55,7 +54,6 @@ function CreateReader({ onCreated }: { onCreated: () => void }) {
     <form className="admin-reader-create" onSubmit={submit}>
       <h2>创建读者</h2>
       <label className="form-field"><span>登录邮箱</span><input className={FORM_CONTROL_CLASS} autoComplete="email" onChange={(event) => setEmail(event.target.value)} placeholder="reader@example.com" required type="email" value={email} /></label>
-      {error ? <p className="form-error" role="alert">{error}</p> : null}
       <Button className="create-reader-button h-9" disabled={busy} icon={<UserPlus className="w-3.5 h-3.5 shrink-0" />} type="submit">{busy ? "创建中…" : "创建账号"}</Button>
       <p className="form-help">初始密码为 123456，首次登录时必须修改。</p>
     </form>
@@ -67,17 +65,15 @@ function EditReaderDialog({ reader, onClose, onSaved }: { reader: Reader; onClos
   const [email, setEmail] = useState(reader.email);
   const [phone, setPhone] = useState(reader.phone ?? "");
   const [gender, setGender] = useState(reader.gender ?? "");
-  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    setError("");
     try {
       const result = await requestJson(`/api/admin/readers/${reader.id}`, "PATCH", { displayName, email, phone, gender });
       if (result.user) onSaved(result.user);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "资料更新失败。");
+      toast.error(caught instanceof Error ? caught.message : "资料更新失败。");
     } finally {
       setBusy(false);
     }
@@ -86,7 +82,6 @@ function EditReaderDialog({ reader, onClose, onSaved }: { reader: Reader; onClos
     <dialog aria-labelledby="reader-edit-title" className="admin-reader-dialog" open>
       <form className="account-form" onSubmit={submit}>
         <h2 id="reader-edit-title">编辑读者资料</h2>
-        {error ? <p className="form-error" role="alert">{error}</p> : null}
         <label className="form-field"><span>昵称</span><input className={FORM_CONTROL_CLASS} maxLength={80} onChange={(event) => setDisplayName(event.target.value)} required value={displayName} /></label>
         <label className="form-field"><span>登录邮箱</span><input className={FORM_CONTROL_CLASS} onChange={(event) => setEmail(event.target.value)} required type="email" value={email} /></label>
         <label className="form-field"><span>手机号</span><input className={FORM_CONTROL_CLASS} onChange={(event) => setPhone(event.target.value)} value={phone} /></label>
@@ -105,8 +100,6 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
   const [editing, setEditing] = useState<Reader>();
   const [deleting, setDeleting] = useState<Reader>();
   const [deleteReason, setDeleteReason] = useState("");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [busyId, setBusyId] = useState("");
 
   async function reloadReaders() {
@@ -114,7 +107,7 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
     const response = await fetch(`/api/admin/readers?${params.toString()}`, { headers: { Accept: "application/json" } });
     const payload = await response.json().catch(() => ({})) as { readers?: Reader[]; error?: string };
     if (response.ok) setReaders(payload.readers ?? []);
-    else setError(payload.error ?? "无法读取账号列表。");
+    else toast.error(payload.error ?? "无法读取账号列表。");
   }
 
   async function searchReaders(event: FormEvent) {
@@ -123,20 +116,18 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
     router.replace(`/admin/readers?${params.toString()}`);
     const response = await fetch(`/api/admin/readers?${params.toString()}`, { headers: { Accept: "application/json" } });
     const payload = await response.json().catch(() => ({})) as { readers?: Reader[]; error?: string };
-    if (!response.ok) { setError(payload.error ?? "无法读取账号列表。"); return; }
-    setError("");
+    if (!response.ok) { toast.error(payload.error ?? "无法读取账号列表。"); return; }
     setReaders(payload.readers ?? []);
   }
 
   async function resetPassword(reader: Reader) {
     if (!window.confirm(`确定将 ${reader.email} 的密码重置为 123456 吗？该读者下次登录时必须修改密码。`)) return;
     setBusyId(reader.id);
-    setError("");
     try {
       const result = await requestJson(`/api/admin/readers/${reader.id}/reset-password`, "POST");
-      setNotice(result.message ?? "密码已重置。");
+      toast.success(result.message ?? "密码已重置。");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "密码重置失败。");
+      toast.error(caught instanceof Error ? caught.message : "密码重置失败。");
     } finally {
       setBusyId("");
     }
@@ -146,15 +137,14 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
     event.preventDefault();
     if (!deleting) return;
     setBusyId(deleting.id);
-    setError("");
     try {
       await requestJson(`/api/admin/readers/${deleting.id}`, "DELETE", { reason: deleteReason });
       setReaders((current) => current.filter((reader) => reader.id !== deleting.id));
       setDeleting(undefined);
       setDeleteReason("");
-      setNotice("读者账号已删除。");
+      toast.success("读者账号已删除。");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "删除失败。");
+      toast.error(caught instanceof Error ? caught.message : "删除失败。");
     } finally {
       setBusyId("");
     }
@@ -163,13 +153,12 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
   async function restore(reader: Reader) {
     if (!window.confirm(`确定恢复 ${reader.email} 吗？`)) return;
     setBusyId(reader.id);
-    setError("");
     try {
       await requestJson(`/api/admin/readers/${reader.id}/restore`, "POST");
       setReaders((current) => current.filter((item) => item.id !== reader.id));
-      setNotice("读者账号已恢复。");
+      toast.success("读者账号已恢复。");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "恢复失败。");
+      toast.error(caught instanceof Error ? caught.message : "恢复失败。");
     } finally {
       setBusyId("");
     }
@@ -177,7 +166,7 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
 
   return (
     <div className="admin-sections">
-      {!includeDeleted ? <CreateReader onCreated={() => { setNotice("读者账号已创建。"); void reloadReaders(); }} /> : null}
+      {!includeDeleted ? <CreateReader onCreated={() => { toast.success("读者账号已创建。"); void reloadReaders(); }} /> : null}
       <section aria-label="读者账号列表" className="admin-reader-list">
         <form className="admin-reader-list-heading" onSubmit={searchReaders}>
           <h2>读者账号</h2>
@@ -185,8 +174,6 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
           <label className="form-field"><span>账号范围</span><select className={FORM_SELECT_CLASS} onChange={(event) => setFilter(event.target.value as ReaderFilter)} value={filter}><option value="active">正常账号</option><option value="deleted">已删除账号</option></select></label>
           <Button className="reader-search-button h-9" icon={<Search className="w-3.5 h-3.5 shrink-0" />} type="submit" variant="neutral">查询</Button>
         </form>
-        {error ? <p className="form-error" role="alert">{error}</p> : null}
-        {notice ? <p className="account-notice" role="status">{notice}</p> : null}
         {readers.length === 0 ? <p className="form-help">暂无匹配的读者账号。</p> : (
           <div className={ADMIN_TABLE_CONTAINER_CLASS}><table className={ADMIN_TABLE_CLASS}>
             <thead className={ADMIN_TABLE_HEAD_CLASS}><tr>{["昵称", "登录邮箱", "账号状态", "创建日期", "操作"].map((label) => <th className={ADMIN_TABLE_HEADER_CELL_CLASS} key={label}>{label}</th>)}</tr></thead>
@@ -205,11 +192,10 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
           </table></div>
         )}
       </section>
-      {editing ? <EditReaderDialog onClose={() => setEditing(undefined)} onSaved={(updated) => { setReaders((current) => current.map((reader) => reader.id === updated.id ? updated : reader)); setEditing(undefined); setNotice("读者资料已保存。"); }} reader={editing} /> : null}
+      {editing ? <EditReaderDialog onClose={() => setEditing(undefined)} onSaved={(updated) => { setReaders((current) => current.map((reader) => reader.id === updated.id ? updated : reader)); setEditing(undefined); toast.success("读者资料已保存。"); }} reader={editing} /> : null}
       {deleting ? <dialog aria-labelledby="reader-delete-title" className="admin-reader-dialog" open>
         <form className="account-form" onSubmit={confirmDelete}>
           <h2 id="reader-delete-title">删除读者账号</h2><p>账号将被软删除，关联数据保留，会话立即失效。</p>
-          {error ? <p className="form-error" role="alert">{error}</p> : null}
           <label className="form-field"><span>删除原因（选填）</span><textarea className={`${TEXTAREA_CONTROL_CLASS} resize-y`} maxLength={500} onChange={(event) => setDeleteReason(event.target.value)} rows={3} value={deleteReason} /></label>
           <div className="profile-form-actions"><Button disabled={busyId === deleting.id} type="submit" variant="danger">{busyId === deleting.id ? "处理中…" : "确认删除"}</Button><Button variant="neutral" onClick={() => setDeleting(undefined)} type="button">取消</Button></div>
         </form>

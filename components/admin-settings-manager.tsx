@@ -3,9 +3,10 @@
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { Tabs } from "@/components/ui/Tabs";
-import { FIELD_ERROR_CLASS, FORM_CONTROL_CLASS, FORM_LABEL_CLASS } from "@/components/ui/FormControls";
+import { FORM_CONTROL_CLASS, FORM_LABEL_CLASS } from "@/components/ui/FormControls";
 import { TextActionButton } from "@/components/ui/TextActionButton";
 import { ADMIN_TABLE_ACTIONS_CLASS, ADMIN_TABLE_CELL_CLASS, ADMIN_TABLE_CLASS, ADMIN_TABLE_CONTAINER_CLASS, ADMIN_TABLE_HEAD_CLASS, ADMIN_TABLE_HEADER_CELL_CLASS, ADMIN_TABLE_ROW_CLASS } from "@/components/ui/AdminDataTable";
+import { toast } from "@/components/toast";
 
 type TaxonomyType = "category" | "tag";
 type TaxonomyItem = { id: string; slug: string; name: string };
@@ -28,8 +29,6 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
   const [dialogOpen, setDialogOpen] = useState(false);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
   const items = selectedType === "category" ? taxonomy.categories : taxonomy.tags;
@@ -46,7 +45,6 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
     setEditing(undefined);
     setName("");
     setSlug("");
-    setError("");
     setDialogOpen(true);
   }
 
@@ -54,15 +52,12 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
     setEditing(item);
     setName(item.name);
     setSlug(item.slug);
-    setError("");
     setDialogOpen(true);
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setError("");
-    setNotice("");
     try {
       await requestJson("/api/admin/settings", editing ? "PATCH" : "POST", {
         type: selectedType,
@@ -70,10 +65,10 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
         name,
       });
       await reload();
-      setNotice(`${typeLabel}已${editing ? "更新" : "添加"}。`);
+      toast.success(`${typeLabel}已${editing ? "更新" : "添加"}。`);
       setDialogOpen(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : `${typeLabel}保存失败。`);
+      toast.error(caught instanceof Error ? caught.message : `${typeLabel}保存失败。`);
     } finally {
       setBusy(false);
     }
@@ -82,14 +77,12 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
   async function remove(item: TaxonomyItem) {
     if (!window.confirm(`确定删除“${item.name}”吗？已被文章使用的${typeLabel}不能删除。`)) return;
     setBusy(true);
-    setError("");
-    setNotice("");
     try {
       await requestJson(`/api/admin/settings?type=${selectedType}&id=${encodeURIComponent(item.id)}`, "DELETE");
       await reload();
-      setNotice(`${typeLabel}已删除。`);
+      toast.success(`${typeLabel}已删除。`);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : `${typeLabel}删除失败。`);
+      toast.error(caught instanceof Error ? caught.message : `${typeLabel}删除失败。`);
     } finally {
       setBusy(false);
     }
@@ -103,8 +96,6 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
         onValueChange={(value) => setSelectedType(value as TaxonomyType)}
         value={selectedType}
       />
-      {error ? <p className="form-error" role="alert">{error}</p> : null}
-      {notice ? <p className="account-notice" role="status">{notice}</p> : null}
       <div className="admin-reader-toolbar">
         <p className="form-help">{selectedType === "category" ? "每篇文章选择一个分类。" : "每篇文章最多选择两个标签。"}</p>
         <Button className="add-taxonomy-button" disabled={busy} onClick={openCreate} type="button">添加{typeLabel}</Button>
@@ -129,7 +120,6 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
       {dialogOpen ? <dialog aria-labelledby="taxonomy-dialog-title" className="admin-reader-dialog" open>
         <form className="account-form" onSubmit={save}>
           <h2 id="taxonomy-dialog-title">{editing ? `修改${typeLabel}名称` : `添加${typeLabel}`}</h2>
-          {error ? <p className={FIELD_ERROR_CLASS} role="alert">{error}</p> : null}
           {!editing ? <label className="form-field"><span className={FORM_LABEL_CLASS}>稳定标识</span><input className={FORM_CONTROL_CLASS} autoComplete="off" maxLength={80} onChange={(event) => setSlug(event.target.value)} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="例如 engineering" required value={slug} /><small>使用小写英文、数字和连字符；创建后不再更改。</small></label> : null}
           <label className="form-field"><span className={FORM_LABEL_CLASS}>显示名称</span><input className={FORM_CONTROL_CLASS} autoComplete="off" maxLength={80} onChange={(event) => setName(event.target.value)} required value={name} /></label>
           <div className="profile-form-actions"><Button disabled={busy} type="submit">{busy ? "保存中…" : "保存"}</Button><Button variant="neutral" disabled={busy} onClick={() => setDialogOpen(false)} type="button">取消</Button></div>

@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import type { QaMessage, QaSession } from "@/lib/qa/service";
 import { FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
+import { toast } from "@/components/toast";
 
 type SessionSummary = Omit<QaSession, "messages">;
 
@@ -38,30 +39,27 @@ export function AdminQa({
   const [question, setQuestion] = useState(params.get("question") ?? "");
   const [modelId, setModelId] = useState(models[0] ?? "");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
   async function selectSession(id: string) {
     setSelectedId(id);
-    setError("");
     if (!id) { setMessages([]); return; }
     try {
       const result = await requestJson<{ session: QaSession }>(`/api/admin/qa/sessions/${id}`);
       setMessages(result.session.messages);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "无法读取问答会话。");
+      toast.error(caught instanceof Error ? caught.message : "无法读取问答会话。");
     }
   }
 
   async function createSession() {
     setSelectedId("");
     setMessages([]);
-    setError("");
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!question.trim()) return;
-    setBusy(true); setError("");
+    setBusy(true);
     try {
       const result = await requestJson<{ sessionId: string }>(
         selectedId ? `/api/admin/qa/sessions/${selectedId}/messages` : "/api/admin/qa/sessions",
@@ -75,13 +73,13 @@ export function AdminQa({
       const updated = await requestJson<{ sessions: SessionSummary[] }>("/api/admin/qa/sessions");
       setSessions(updated.sessions);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "问答暂时无法完成。");
+      toast.error(caught instanceof Error ? caught.message : "问答暂时无法完成。");
     } finally { setBusy(false); }
   }
 
   async function removeSession() {
     if (!selectedId) return;
-    setBusy(true); setError("");
+    setBusy(true);
     try {
       await requestJson(`/api/admin/qa/sessions/${selectedId}`, "DELETE");
       const remaining = sessions.filter((session) => session.id !== selectedId);
@@ -90,7 +88,7 @@ export function AdminQa({
       setSelectedId(remaining[0]?.id ?? "");
       if (remaining[0]) await selectSession(remaining[0].id);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "无法删除问答会话。");
+      toast.error(caught instanceof Error ? caught.message : "无法删除问答会话。");
     } finally { setBusy(false); }
   }
 
@@ -116,7 +114,6 @@ export function AdminQa({
           {messages.map((message) => <QaMessageView key={message.id} message={message} />)}
           {messages.length === 0 ? <p className="qa-empty">选择或新建一个会话</p> : null}
         </div>
-        {error ? <p className="form-error" role="alert">{error}</p> : null}
         <form className="qa-form" onSubmit={submit}>
           {canSelectModel ? <label className="form-field"><span>模型</span><select className={FORM_SELECT_CLASS} onChange={(event) => setModelId(event.target.value)} value={modelId}>{models.map((model) => <option key={model} value={model}>{model}</option>)}</select></label> : null}
           <label className="form-field"><span>问题</span><textarea className={`${TEXTAREA_CONTROL_CLASS} min-h-[90px] resize-y`} maxLength={4000} onChange={(event) => setQuestion(event.target.value)} value={question} /></label>
