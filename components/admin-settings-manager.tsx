@@ -7,6 +7,7 @@ import { FORM_CONTROL_CLASS, FORM_LABEL_CLASS } from "@/components/ui/FormContro
 import { TextActionButton } from "@/components/ui/TextActionButton";
 import { ADMIN_TABLE_ACTIONS_CLASS, ADMIN_TABLE_CELL_CLASS, ADMIN_TABLE_CLASS, ADMIN_TABLE_CONTAINER_CLASS, ADMIN_TABLE_HEAD_CLASS, ADMIN_TABLE_HEADER_CELL_CLASS, ADMIN_TABLE_ROW_CLASS } from "@/components/ui/AdminDataTable";
 import { toast } from "@/components/toast";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
 type TaxonomyType = "category" | "tag";
 type TaxonomyItem = { id: string; slug: string; name: string };
@@ -30,6 +31,7 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pendingRemoval, setPendingRemoval] = useState<TaxonomyItem>();
 
   const items = selectedType === "category" ? taxonomy.categories : taxonomy.tags;
   const typeLabel = selectedType === "category" ? "分类" : "标签";
@@ -75,7 +77,6 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
   }
 
   async function remove(item: TaxonomyItem) {
-    if (!window.confirm(`确定删除“${item.name}”吗？已被文章使用的${typeLabel}不能删除。`)) return;
     setBusy(true);
     try {
       await requestJson(`/api/admin/settings?type=${selectedType}&id=${encodeURIComponent(item.id)}`, "DELETE");
@@ -109,7 +110,7 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
                 <td className={ADMIN_TABLE_CELL_CLASS}>{item.name}</td><td className={ADMIN_TABLE_CELL_CLASS}><code>{item.slug}</code></td>
                 <td className={ADMIN_TABLE_CELL_CLASS}><div className={ADMIN_TABLE_ACTIONS_CLASS}>
                   <TextActionButton disabled={busy} onClick={() => openEdit(item)} variant="primary">改名</TextActionButton>
-                  <TextActionButton disabled={busy} onClick={() => void remove(item)} variant="danger">删除</TextActionButton>
+                  <TextActionButton disabled={busy} onClick={() => setPendingRemoval(item)} variant="danger">删除</TextActionButton>
                 </div></td>
               </tr>
             ))}
@@ -117,6 +118,14 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
           </tbody>
         </table>
       </div>
+      <ConfirmDialog
+        confirmLabel="确认删除"
+        message={pendingRemoval ? `确定删除“${pendingRemoval.name}”吗？已被文章使用的${typeLabel}不能删除。` : ""}
+        onCancel={() => setPendingRemoval(undefined)}
+        onConfirm={() => { if (pendingRemoval) { const item = pendingRemoval; setPendingRemoval(undefined); void remove(item); } }}
+        open={Boolean(pendingRemoval)}
+        title={`删除${typeLabel}`}
+      />
       {dialogOpen ? <dialog aria-labelledby="taxonomy-dialog-title" className="admin-reader-dialog" open>
         <form className="account-form" onSubmit={save}>
           <h2 id="taxonomy-dialog-title">{editing ? `修改${typeLabel}名称` : `添加${typeLabel}`}</h2>

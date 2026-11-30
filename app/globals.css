@@ -351,7 +351,6 @@ input:focus-visible {
 .favorite-control button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 9px; color: var(--green); background: var(--green-soft); border: 1px solid transparent; border-radius: 3px; cursor: pointer; font: inherit; font-size: 10px; }
 .favorite-control button[aria-pressed="true"] { color: #476995; background: var(--blue-soft); }
 .favorite-control button:disabled { cursor: wait; opacity: .6; }
-.favorite-control .form-error { padding: 3px 6px; font-size: 9px; }
 .favorite-login-link { display: inline-flex; align-items: center; min-height: 30px; padding: 0 9px; color: var(--green); background: var(--green-soft); border-radius: 3px; font-size: 10px; }
 .favorite-login-link:hover { color: var(--ink); background: var(--lime); }
 .favorites-page .article-grid { max-width: 1000px; }
@@ -403,20 +402,6 @@ input:focus-visible {
 .form-help { color: var(--muted); font-size: 11px; }
 .account-form-footer { max-width: 510px; margin-top: 16px; }
 .form-help a { color: var(--green); }
-.form-error {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 0;
-  padding: 10px 12px;
-  color: #1b4332;
-  background: var(--coral-soft);
-  border-left: 3px solid var(--coral);
-  border-radius: 2px;
-  font-size: 12px;
-  line-height: 1.5;
-  animation: slideInAlert 200ms ease;
-}
 .account-notice { max-width: 510px; padding: 14px; color: var(--ink-soft); background: var(--surface-soft); border-left: 3px solid var(--blue); font-size: 12px; }
 .account-links { display: flex; flex-wrap: wrap; gap: 9px; margin-bottom: 18px; }
 .personal-center-page { max-width: 1120px; }
@@ -452,7 +437,7 @@ input:focus-visible {
 .admin-reader-entry > div:first-child span { color: var(--muted); font-size: 11px; }
 .admin-reader-entry .admin-reader-reset { margin: 0; padding: 0; border: 0; }
 .admin-reader-edit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 13px; background: var(--paper); border-top: 1px solid var(--line); }
-.admin-reader-edit h3, .admin-reader-edit .form-error, .admin-reader-edit .account-notice { grid-column: 1 / -1; }
+.admin-reader-edit h3, .admin-reader-edit .account-notice { grid-column: 1 / -1; }
 .admin-reader-edit h3 { margin: 0; color: var(--ink-soft); font-size: 12px; }
 .admin-reader-edit .form-field input { min-height: 36px; padding: 0 9px; }
 .admin-reader-edit button { align-self: end; justify-self: start; min-height: 36px; padding: 0 12px; color: #fff; background: var(--green); border: 0; border-radius: 3px; cursor: pointer; font-size: 11px; }
@@ -474,7 +459,7 @@ input:focus-visible {
 .admin-confirm { display: flex; flex-direction: row; align-items: center; gap: 7px; color: var(--ink-soft); font-size: 11px; }
 .admin-confirm input { width: 15px; height: 15px; min-height: 15px; padding: 0; }
 .admin-reader-create { display: grid; max-width: 720px; grid-template-columns: minmax(180px, 1fr) auto; align-items: end; gap: 12px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
-.admin-reader-create h2, .admin-reader-create .form-help, .admin-reader-create .form-error { grid-column: 1 / -1; }
+.admin-reader-create h2, .admin-reader-create .form-help { grid-column: 1 / -1; }
 .admin-reader-create h2 { margin: 0; font-size: 17px; }
 .admin-reader-create .form-help { margin: 0; }
 .admin-reader-list { max-width: none; }
@@ -491,7 +476,7 @@ input:focus-visible {
 .admin-data-table tbody tr { border: 0; border-bottom: 1px solid rgb(228 228 231 / 70%); transition: background-color 140ms ease; }
 .admin-data-table tbody tr:hover { background: rgb(2 44 34 / 2.5%); }
 .admin-data-table tbody td { padding: 14px 16px; color: #3f3f46; border: 0; vertical-align: middle; }
-.admin-reader-dialog { position: fixed; inset: 50% auto auto 50%; width: min(520px, calc(100vw - 28px)); max-height: calc(100vh - 32px); overflow: auto; padding: 22px; color: var(--ink); background: var(--paper); border: 1px solid var(--line-strong); box-shadow: 0 16px 60px rgb(0 0 0 / 22%); transform: translate(-50%, -50%); }
+.admin-reader-dialog { position: fixed; inset: 50% auto auto 50%; width: min(520px, calc(100vw - 28px)); max-height: calc(100vh - 32px); overflow: auto; padding: 24px; color: var(--ink); background: rgb(255 255 255 / 95%); border: 1px solid rgb(228 228 231 / 80%); border-radius: 16px; box-shadow: 0 20px 60px rgb(9 9 11 / 14%); backdrop-filter: blur(24px); transform: translate(-50%, -50%); }
 .admin-reader-dialog::backdrop { background: rgb(17 26 23 / 55%); }
 .admin-reader-dialog h2 { margin: 0; font-size: 19px; }
 .admin-reader-dialog p { margin: 0; color: var(--ink-soft); font-size: 12px; }
@@ -2455,10 +2440,11 @@ dialog {
   overflow: auto;
   padding: 24px;
   color: var(--ink);
-  background: var(--paper);
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
-  box-shadow: 0 16px 60px rgba(0, 0, 0, 0.22);
+  background: rgb(255 255 255 / 95%);
+  border: 1px solid rgb(228 228 231 / 80%);
+  border-radius: 16px;
+  box-shadow: 0 20px 60px rgb(9 9 11 / 14%);
+  backdrop-filter: blur(24px);
   transform: translate(-50%, -50%);
   z-index: var(--z-modal);
 }
@@ -2602,32 +2588,6 @@ select[aria-invalid="true"]:focus,
 textarea[aria-invalid="true"]:focus {
   border-color: var(--warning);
   box-shadow: 0 0 0 3px var(--warning-soft);
-}
-
-/* 错误提示（带 role="alert"） */
-[role="alert"] {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 12px;
-  color: #1b4332;
-  background: var(--warning-soft);
-  border-left: 3px solid var(--warning);
-  border-radius: 2px;
-  font-size: 12px;
-  line-height: 1.5;
-  animation: slideInAlert 200ms ease;
-}
-
-@keyframes slideInAlert {
-  from {
-    opacity: 0;
-    transform: translateY(-8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 /* 链接颜色对比度修复 */
@@ -2845,43 +2805,4 @@ a:focus-visible {
   border-radius: 2px;
 }
 
-/* Toast 动画 */
-@keyframes slideIn {
-  from {
-    transform: translateX(400px);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
-
-@keyframes slideOut {
-  from {
-    transform: translateX(0);
-    opacity: 1;
-  }
-  to {
-    transform: translateX(400px);
-    opacity: 0;
-  }
-}
-
-.toast-container {
-  position: fixed;
-  bottom: 24px;
-  right: 24px;
-  z-index: var(--z-toast);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-@media (max-width: 680px) {
-  .toast-container {
-    bottom: 16px;
-    right: 16px;
-    left: 16px;
-  }
-}
+/* Toast styles are owned by the portal component and stay free from legacy banner overrides. */

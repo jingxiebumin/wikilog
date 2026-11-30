@@ -32,7 +32,6 @@ export function AdminMarkdownEditor({ categories, tags, initialArticle }: { cate
   const [status, setStatus] = useState("草稿未保存");
   const [publishOpen, setPublishOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const [newArticleId, setNewArticleId] = useState("");
   const [syncScroll, setSyncScroll] = useState(true);
   const editorRef = useRef<HTMLTextAreaElement>(null);
@@ -70,7 +69,6 @@ export function AdminMarkdownEditor({ categories, tags, initialArticle }: { cate
   function update(value: Partial<Draft>) {
     setDraft((current) => ({ ...current, ...value }));
     setStatus("草稿未保存");
-    setError("");
   }
 
   function insertSyntax(before: string, after = before, linePrefix = false) {
@@ -132,15 +130,14 @@ export function AdminMarkdownEditor({ categories, tags, initialArticle }: { cate
 
   async function publish() {
     if (!draft.title.trim() || !draft.category) {
-      setError("请填写文章标题并选择分类。");
+      toast.warning("请填写文章标题并选择分类。");
       return;
     }
     if (!draft.markdown.trim()) {
-      setError("文章正文不能为空。");
+      toast.warning("文章正文不能为空。");
       return;
     }
     setBusy(true);
-    setError("");
     try {
       const form = new FormData();
       form.set("title", draft.title);
@@ -186,7 +183,6 @@ export function AdminMarkdownEditor({ categories, tags, initialArticle }: { cate
           })}</div></fieldset>
         <label className="block space-y-1.5 text-sm font-medium text-zinc-700">文章日期<input className={FORM_CONTROL_CLASS} onChange={(event) => update({ publishedAt: event.target.value })} required type="date" value={draft.publishedAt} /></label>
         <label className="block space-y-1.5 text-sm font-medium text-zinc-700">摘要（可选）<textarea className={`${TEXTAREA_CONTROL_CLASS} font-normal resize-y`} maxLength={500} onChange={(event) => update({ summary: event.target.value })} rows={3} value={draft.summary} /></label>
-          {error ? <p className="text-sm text-rose-700" role="alert">{error}</p> : null}
           <div className="flex justify-end gap-2"><button className="rounded-lg px-4 py-2 text-sm text-zinc-600 hover:bg-zinc-100" onClick={() => setPublishOpen(false)} type="button">取消</button><button className="rounded-lg bg-[#1B4332] px-4 py-2 text-sm font-medium text-[#ECFDF5] transition-colors hover:bg-[#143326] disabled:opacity-50" disabled={busy} onClick={() => void publish()} type="button">{busy ? (initialArticle ? "保存中…" : "发布中…") : (initialArticle ? "保存更新" : "确定并发布")}</button></div>
         </div> : null}
       </div>

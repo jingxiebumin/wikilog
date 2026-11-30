@@ -44,7 +44,6 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [avatarFile, setAvatarFile] = useState<File>();
   const [avatarPreview, setAvatarPreview] = useState("");
-  const [avatarError, setAvatarError] = useState("");
   const [avatarBusy, setAvatarBusy] = useState(false);
 
   // 对话框焦点管理
@@ -86,7 +85,6 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
     if (avatarPreview) URL.revokeObjectURL(avatarPreview);
     setAvatarPreview("");
     setAvatarFile(undefined);
-    setAvatarError("");
     setAvatarOpen(false);
     // 焦点回到打开按钮
     setTimeout(() => {
@@ -125,7 +123,6 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
     event.preventDefault();
     if (!avatarFile) return;
     setAvatarBusy(true);
-    setAvatarError("");
     try {
       const form = new FormData();
       form.set("avatar", avatarFile);
@@ -209,9 +206,6 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
         >
           <form className="account-form" onSubmit={uploadAvatar}>
             <h2 id="avatar-dialog-title">上传头像</h2>
-            {avatarError ? (
-                <p className="form-error" role="alert">{avatarError}</p>
-            ) : null}
             <div className="avatar-preview">
               {avatarPreview ? (
                 <Image
@@ -242,12 +236,9 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
                       file.type
                     )
                   ) {
-                    setAvatarError(
-                      "请选择 5 MB 以内的 JPEG、PNG 或 WebP 图片。"
-                    );
+                    toast.warning("请选择 5 MB 以内的 JPEG、PNG 或 WebP 图片。");
                     return;
                   }
-                  setAvatarError("");
                   setAvatarFile(file);
                   setAvatarPreview(URL.createObjectURL(file));
                 }}

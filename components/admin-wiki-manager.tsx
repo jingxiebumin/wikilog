@@ -228,25 +228,25 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
             ))}
           </fieldset>
           <div className="admin-article-actions">
-            <button disabled={busy} type="submit">{busy ? "保存中…" : "保存待发布草稿"}</button>
-            <button className="button-secondary" disabled={busy} onClick={() => setEditorOpen(false)} type="button">取消</button>
+            <Button disabled={busy} type="submit" variant="primary">{busy ? "保存中…" : "保存待发布草稿"}</Button>
+            <Button disabled={busy} onClick={() => setEditorOpen(false)} type="button" variant="neutral">取消</Button>
           </div>
         </form>
       </dialog> : null}
 
       {selectedPreview ? <dialog aria-label={`${selectedPreview.slug} Wiki 详情预览`} aria-modal="true" className="admin-reader-dialog" open>
         <div>
-          <div className="admin-article-meta"><span>{selectedPreview.slug} · {statusLabel(selectedPreview.version.status)}</span><button className="button-secondary" onClick={() => setSelectedPreview(undefined)} type="button">关闭</button></div>
+          <div className="admin-article-meta"><span>{selectedPreview.slug} · {statusLabel(selectedPreview.version.status)}</span><Button onClick={() => setSelectedPreview(undefined)} size="sm" type="button" variant="neutral">关闭</Button></div>
           <h2>{selectedPreview.version.title}</h2>
           <p>{selectedPreview.version.body}</p>
           <h3>文章来源</h3>
           <p>{selectedPreview.version.sources.map((source) => `${source.articleTitle} · ${source.articleSlug}`).join("、") || "无"}</p>
           <h3>相关页面</h3>
           <p>{selectedPreview.version.relatedSlugs.length ? selectedPreview.version.relatedSlugs.join("、") : "无"}</p>
-          {selectedPreview.version.status === "draft" ? <button disabled={busy} onClick={() => {
+          {selectedPreview.version.status === "draft" ? <Button disabled={busy} onClick={() => {
             const page = pages.find((item) => item.slug === selectedPreview.slug);
             if (page) void publish(page, selectedPreview.version);
-          }} type="button">确认发布</button> : null}
+          }} type="button" variant="primary">确认发布</Button> : null}
         </div>
       </dialog> : null}
 
@@ -256,7 +256,7 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
           <p>系统汇总来源文章和相关页面；合并草稿发布前，两页保持原样。</p>
           <label className="form-field"><span className={FORM_LABEL_CLASS}>并入页面</span><select className={FORM_SELECT_CLASS} onChange={(event) => setMerge({ ...merge, sourceSlug: event.target.value })} required value={merge.sourceSlug}><option value="">选择并入页面</option>{mergeablePages.map((page) => <option key={page.slug} value={page.slug}>{page.current?.title} · {page.slug}</option>)}</select></label>
           <label className="form-field"><span className={FORM_LABEL_CLASS}>保留页面</span><select className={FORM_SELECT_CLASS} onChange={(event) => setMerge({ ...merge, targetSlug: event.target.value })} required value={merge.targetSlug}><option value="">选择保留页面</option>{mergeablePages.filter((page) => page.slug !== merge.sourceSlug).map((page) => <option key={page.slug} value={page.slug}>{page.current?.title} · {page.slug}</option>)}</select></label>
-          <div className="admin-article-actions"><button disabled={busy || mergeablePages.length < 2} type="submit">{busy ? "处理中…" : "准备合并草稿"}</button><button className="button-secondary" disabled={busy} onClick={() => setMergeOpen(false)} type="button">取消</button></div>
+          <div className="admin-article-actions"><Button disabled={busy || mergeablePages.length < 2} type="submit" variant="primary">{busy ? "处理中…" : "准备合并草稿"}</Button><Button disabled={busy} onClick={() => setMergeOpen(false)} type="button" variant="neutral">取消</Button></div>
         </form>
       </dialog> : null}
     </div>

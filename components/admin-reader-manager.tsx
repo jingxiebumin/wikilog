@@ -8,6 +8,7 @@ import { FORM_CONTROL_CLASS, FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@
 import { TextActionButton } from "@/components/ui/TextActionButton";
 import { ADMIN_TABLE_ACTIONS_CLASS, ADMIN_TABLE_CELL_CLASS, ADMIN_TABLE_CLASS, ADMIN_TABLE_CONTAINER_CLASS, ADMIN_TABLE_HEAD_CLASS, ADMIN_TABLE_HEADER_CELL_CLASS, ADMIN_TABLE_ROW_CLASS } from "@/components/ui/AdminDataTable";
 import { toast } from "@/components/toast";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
 type Reader = {
   id: string;
@@ -101,6 +102,7 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
   const [deleting, setDeleting] = useState<Reader>();
   const [deleteReason, setDeleteReason] = useState("");
   const [busyId, setBusyId] = useState("");
+  const [pendingAction, setPendingAction] = useState<{ type: "reset" | "restore"; reader: Reader }>();
 
   async function reloadReaders() {
     const params = new URLSearchParams({ search, status: filter });
@@ -121,7 +123,6 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
   }
 
   async function resetPassword(reader: Reader) {
-    if (!window.confirm(`确定将 ${reader.email} 的密码重置为 123456 吗？该读者下次登录时必须修改密码。`)) return;
     setBusyId(reader.id);
     try {
       const result = await requestJson(`/api/admin/readers/${reader.id}/reset-password`, "POST");
@@ -151,7 +152,6 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
   }
 
   async function restore(reader: Reader) {
-    if (!window.confirm(`确定恢复 ${reader.email} 吗？`)) return;
     setBusyId(reader.id);
     try {
       await requestJson(`/api/admin/readers/${reader.id}/restore`, "POST");
@@ -182,9 +182,9 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
               <td className={ADMIN_TABLE_CELL_CLASS}>{reader.delFlag ? "已删除" : reader.status === "active" ? "正常" : "停用"}</td>
               <td className={ADMIN_TABLE_CELL_CLASS}>{new Date(reader.createdAt).toLocaleDateString("zh-CN")}</td>
               <td className={ADMIN_TABLE_CELL_CLASS}><div className={ADMIN_TABLE_ACTIONS_CLASS}>
-                {reader.delFlag ? <TextActionButton disabled={busyId === reader.id} onClick={() => void restore(reader)} variant="primary">恢复</TextActionButton> : <>
+                {reader.delFlag ? <TextActionButton disabled={busyId === reader.id} onClick={() => setPendingAction({ type: "restore", reader })} variant="primary">恢复</TextActionButton> : <>
                   <TextActionButton onClick={() => setEditing(reader)} variant="primary">编辑</TextActionButton>
-                  <TextActionButton disabled={busyId === reader.id} onClick={() => void resetPassword(reader)} variant="secondary">重置密码</TextActionButton>
+                  <TextActionButton disabled={busyId === reader.id} onClick={() => setPendingAction({ type: "reset", reader })} variant="secondary">重置密码</TextActionButton>
                   <TextActionButton onClick={() => { setDeleteReason(""); setDeleting(reader); }} variant="danger">删除</TextActionButton>
                 </>}
               </div></td>
@@ -200,6 +200,14 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
           <div className="profile-form-actions"><Button disabled={busyId === deleting.id} type="submit" variant="danger">{busyId === deleting.id ? "处理中…" : "确认删除"}</Button><Button variant="neutral" onClick={() => setDeleting(undefined)} type="button">取消</Button></div>
         </form>
       </dialog> : null}
+      <ConfirmDialog
+        confirmLabel={pendingAction?.type === "reset" ? "重置密码" : "确认恢复"}
+        message={pendingAction?.type === "reset" ? `确定将 ${pendingAction.reader.email} 的密码重置为 123456 吗？该读者下次登录时必须修改密码。` : pendingAction ? `确定恢复 ${pendingAction.reader.email} 吗？` : ""}
+        onCancel={() => setPendingAction(undefined)}
+        onConfirm={() => { if (pendingAction) { const current = pendingAction; setPendingAction(undefined); void (current.type === "reset" ? resetPassword(current.reader) : restore(current.reader)); } }}
+        open={Boolean(pendingAction)}
+        title={pendingAction?.type === "reset" ? "重置读者密码" : "恢复读者账号"}
+      />
     </div>
   );
 }
