@@ -2,6 +2,9 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { Search, UserPlus } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { FORM_CONTROL_CLASS, FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
 
 type Reader = {
   id: string;
@@ -49,9 +52,9 @@ function CreateReader({ onCreated }: { onCreated: () => void }) {
   return (
     <form className="admin-reader-create" onSubmit={submit}>
       <h2>创建读者</h2>
-      <label className="form-field"><span>登录邮箱</span><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} placeholder="reader@example.com" required type="email" value={email} /></label>
+      <label className="form-field"><span>登录邮箱</span><input className={FORM_CONTROL_CLASS} autoComplete="email" onChange={(event) => setEmail(event.target.value)} placeholder="reader@example.com" required type="email" value={email} /></label>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
-      <button className="create-reader-button rounded-lg bg-emerald-900/10 text-[#1B4332] hover:bg-[#1B4332] hover:text-[#ECFDF5]" disabled={busy} type="submit">{busy ? "创建中…" : "创建账号"}</button>
+      <Button className="create-reader-button h-9" disabled={busy} icon={<UserPlus className="w-3.5 h-3.5 shrink-0" />} type="submit">{busy ? "创建中…" : "创建账号"}</Button>
       <p className="form-help">初始密码为 123456，首次登录时必须修改。</p>
     </form>
   );
@@ -82,11 +85,11 @@ function EditReaderDialog({ reader, onClose, onSaved }: { reader: Reader; onClos
       <form className="account-form" onSubmit={submit}>
         <h2 id="reader-edit-title">编辑读者资料</h2>
         {error ? <p className="form-error" role="alert">{error}</p> : null}
-        <label className="form-field"><span>昵称</span><input maxLength={80} onChange={(event) => setDisplayName(event.target.value)} required value={displayName} /></label>
-        <label className="form-field"><span>登录邮箱</span><input onChange={(event) => setEmail(event.target.value)} required type="email" value={email} /></label>
-        <label className="form-field"><span>手机号</span><input onChange={(event) => setPhone(event.target.value)} value={phone} /></label>
-        <label className="form-field"><span>性别</span><select onChange={(event) => setGender(event.target.value)} value={gender}><option value="">未填写</option><option value="male">男</option><option value="female">女</option><option value="other">其他</option><option value="undisclosed">不愿透露</option></select></label>
-        <div className="profile-form-actions"><button disabled={busy} type="submit">{busy ? "保存中…" : "保存"}</button><button className="button-secondary" disabled={busy} onClick={onClose} type="button">取消</button></div>
+        <label className="form-field"><span>昵称</span><input className={FORM_CONTROL_CLASS} maxLength={80} onChange={(event) => setDisplayName(event.target.value)} required value={displayName} /></label>
+        <label className="form-field"><span>登录邮箱</span><input className={FORM_CONTROL_CLASS} onChange={(event) => setEmail(event.target.value)} required type="email" value={email} /></label>
+        <label className="form-field"><span>手机号</span><input className={FORM_CONTROL_CLASS} onChange={(event) => setPhone(event.target.value)} value={phone} /></label>
+        <label className="form-field"><span>性别</span><select className={FORM_SELECT_CLASS} onChange={(event) => setGender(event.target.value)} value={gender}><option value="">未填写</option><option value="male">男</option><option value="female">女</option><option value="other">其他</option><option value="undisclosed">不愿透露</option></select></label>
+        <div className="profile-form-actions"><Button disabled={busy} type="submit">{busy ? "保存中…" : "保存"}</Button><Button variant="neutral" disabled={busy} onClick={onClose} type="button">取消</Button></div>
       </form>
     </dialog>
   );
@@ -176,9 +179,9 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
       <section aria-label="读者账号列表" className="admin-reader-list">
         <form className="admin-reader-list-heading" onSubmit={searchReaders}>
           <h2>读者账号</h2>
-          <label className="form-field"><span>邮箱或昵称</span><input className="rounded-lg focus:border-[#1B4332] focus:ring-2 focus:ring-[#1B4332]/20 focus:outline-none" onChange={(event) => setSearch(event.target.value)} type="search" value={search} /></label>
-          <label className="form-field"><span>账号范围</span><select className="rounded-lg focus:border-[#1B4332] focus:ring-2 focus:ring-[#1B4332]/20 focus:outline-none" onChange={(event) => setFilter(event.target.value as ReaderFilter)} value={filter}><option value="active">正常账号</option><option value="deleted">已删除账号</option></select></label>
-          <button className="reader-search-button rounded-lg bg-[#1B4332] text-[#ECFDF5]" type="submit">查询</button>
+          <label className="form-field"><span>邮箱或昵称</span><input className={FORM_CONTROL_CLASS} onChange={(event) => setSearch(event.target.value)} type="search" value={search} /></label>
+          <label className="form-field"><span>账号范围</span><select className={FORM_SELECT_CLASS} onChange={(event) => setFilter(event.target.value as ReaderFilter)} value={filter}><option value="active">正常账号</option><option value="deleted">已删除账号</option></select></label>
+          <Button className="reader-search-button h-9" icon={<Search className="w-3.5 h-3.5 shrink-0" />} type="submit" variant="neutral">查询</Button>
         </form>
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         {notice ? <p className="account-notice" role="status">{notice}</p> : null}
@@ -190,10 +193,10 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
               <td>{reader.delFlag ? "已删除" : reader.status === "active" ? "正常" : "停用"}</td>
               <td>{new Date(reader.createdAt).toLocaleDateString("zh-CN")}</td>
               <td className="admin-reader-actions">
-                {reader.delFlag ? <button disabled={busyId === reader.id} onClick={() => void restore(reader)} type="button">恢复</button> : <>
-                  <button onClick={() => setEditing(reader)} type="button">编辑</button>
-                  <button disabled={busyId === reader.id} onClick={() => void resetPassword(reader)} type="button">重置密码</button>
-                  <button className="table-delete-button bg-white border border-zinc-200 text-zinc-600 hover:border-rose-300 hover:text-rose-700 hover:bg-rose-50/70 rounded-lg px-2.5 py-1 text-xs transition-colors" onClick={() => { setDeleteReason(""); setDeleting(reader); }} type="button">删除</button>
+                {reader.delFlag ? <Button disabled={busyId === reader.id} onClick={() => void restore(reader)} size="sm" type="button" variant="primary">恢复</Button> : <>
+                  <Button onClick={() => setEditing(reader)} size="sm" type="button" variant="secondary">编辑</Button>
+                  <Button disabled={busyId === reader.id} onClick={() => void resetPassword(reader)} size="sm" type="button" variant="neutral">重置密码</Button>
+                  <Button onClick={() => { setDeleteReason(""); setDeleting(reader); }} size="sm" type="button" variant="danger">删除</Button>
                 </>}
               </td>
             </tr>)}</tbody>
@@ -205,8 +208,8 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
         <form className="account-form" onSubmit={confirmDelete}>
           <h2 id="reader-delete-title">删除读者账号</h2><p>账号将被软删除，关联数据保留，会话立即失效。</p>
           {error ? <p className="form-error" role="alert">{error}</p> : null}
-          <label className="form-field"><span>删除原因（选填）</span><textarea maxLength={500} onChange={(event) => setDeleteReason(event.target.value)} rows={3} value={deleteReason} /></label>
-          <div className="profile-form-actions"><button className="danger-action" disabled={busyId === deleting.id} type="submit">{busyId === deleting.id ? "处理中…" : "确认删除"}</button><button className="button-secondary" onClick={() => setDeleting(undefined)} type="button">取消</button></div>
+          <label className="form-field"><span>删除原因（选填）</span><textarea className={`${TEXTAREA_CONTROL_CLASS} resize-y`} maxLength={500} onChange={(event) => setDeleteReason(event.target.value)} rows={3} value={deleteReason} /></label>
+          <div className="profile-form-actions"><Button disabled={busyId === deleting.id} type="submit" variant="danger">{busyId === deleting.id ? "处理中…" : "确认删除"}</Button><Button variant="neutral" onClick={() => setDeleting(undefined)} type="button">取消</Button></div>
         </form>
       </dialog> : null}
     </div>

@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { FilePlus, Funnel } from "lucide-react";
 import { getTaxonomyDisplayNames } from "@/lib/public-presentation";
 import styles from "./admin-article-manager.module.css";
-import { ActionButton } from "@/components/ui/ActionButton";
+import { Button } from "@/components/ui/Button";
+import { FORM_CONTROL_CLASS, FORM_SELECT_CLASS } from "@/components/ui/FormControls";
 import { TextActionButton } from "@/components/ui/TextActionButton";
 
 type Option = { slug: string; name: string };
@@ -48,12 +50,12 @@ export function AdminArticleManager({ initialResult, categories, tags }: { initi
   return <div className={styles.manager}>
     <div className={`${styles.toolbar} mb-6 flex flex-wrap items-end justify-between gap-3`}>
       <div className={`${styles.filters} flex flex-wrap items-end gap-3`}>
-        <label className="form-field">分类<select className="h-9 rounded-lg" value={filter.category} onChange={(event) => setFilter({ ...filter, category: event.target.value })}><option value="">全部分类</option>{categories.map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}</select></label>
-        <label className="form-field">状态<select className="h-9 rounded-lg" value={filter.status} onChange={(event) => setFilter({ ...filter, status: event.target.value })}><option value="">全部状态</option><option value="visible">上架</option><option value="hidden">下架</option></select></label>
-        <label className="form-field">标题<input className="h-9 rounded-lg" value={filter.search} onChange={(event) => setFilter({ ...filter, search: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter") void reload(1); }} placeholder="输入标题关键词" /></label>
-        <ActionButton className="filter-button h-9 rounded-lg px-4 text-sm font-medium transition-colors" disabled={busy} onClick={() => void reload(1)} size="md" variant="secondary">筛选</ActionButton>
+        <label className="form-field">分类<select className={FORM_SELECT_CLASS} value={filter.category} onChange={(event) => setFilter({ ...filter, category: event.target.value })}><option value="">全部分类</option>{categories.map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}</select></label>
+        <label className="form-field">状态<select className={FORM_SELECT_CLASS} value={filter.status} onChange={(event) => setFilter({ ...filter, status: event.target.value })}><option value="">全部状态</option><option value="visible">上架</option><option value="hidden">下架</option></select></label>
+        <label className="form-field">标题<input className={FORM_CONTROL_CLASS} value={filter.search} onChange={(event) => setFilter({ ...filter, search: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter") void reload(1); }} placeholder="输入标题关键词" /></label>
+        <Button className="filter-button h-9" disabled={busy} icon={<Funnel className="w-3.5 h-3.5 shrink-0" />} onClick={() => void reload(1)} variant="neutral">筛选</Button>
       </div>
-      <ActionButton as="a" className="new-article-button" href="/admin/articles/new" target="_blank" variant="primary">新建文章</ActionButton>
+      <Button as="a" className="new-article-button" href="/admin/articles/new" icon={<FilePlus className="w-3.5 h-3.5 shrink-0" />} target="_blank" variant="primary">新建文章</Button>
     </div>
     {error ? <p className="form-error" role="alert">{error}</p> : null}{notice ? <p className="account-notice" role="status">{notice}</p> : null}
     <div className={styles.tableWrap}><table className={`${styles.table} w-full table-fixed border-collapse`}><colgroup><col className="w-[30%]" /><col className="w-[10%]" /><col className="w-[16%]" /><col className="w-[11%]" /><col className="w-[11%]" /><col className="w-[8%]" /><col className="w-[14%] min-w-[138px] whitespace-nowrap" /></colgroup><thead><tr><th>标题</th><th>分类</th><th>标签</th><th>文章日期</th><th>创建时间</th><th>状态</th><th>操作</th></tr></thead><tbody>
@@ -63,7 +65,7 @@ export function AdminArticleManager({ initialResult, categories, tags }: { initi
     <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-zinc-200/70 pt-5 text-sm">
       <div className="flex items-center gap-3 text-zinc-600">
         <span>共 {result.total} 篇 · 第 {result.page} / {totalPages} 页</span>
-        <label className="flex items-center gap-2">每页<select className="rounded-lg border border-zinc-200 bg-white/80 px-2.5 py-1 text-sm focus:border-[#1B4332] focus:outline-none" value={filter.pageSize} onChange={(event) => { const value = event.target.value; setFilter((current) => ({ ...current, pageSize: value })); void reload(1, value); }}><option value="10">10 条</option><option value="20">20 条</option><option value="50">50 条</option></select></label>
+        <label className="flex items-center gap-2">每页<select className={FORM_SELECT_CLASS} value={filter.pageSize} onChange={(event) => { const value = event.target.value; setFilter((current) => ({ ...current, pageSize: value })); void reload(1, value); }}><option value="10">10 条</option><option value="20">20 条</option><option value="50">50 条</option></select></label>
       </div>
       <div className="flex items-center gap-2">
         <button className="rounded-lg border border-zinc-200 bg-white/80 px-3.5 py-1.5 text-sm font-medium text-zinc-700 transition-colors hover:border-[#1B4332] hover:text-[#1B4332] disabled:pointer-events-none disabled:opacity-40" disabled={busy || result.page <= 1} onClick={() => void reload(result.page - 1)} type="button">上一页</button>

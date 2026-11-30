@@ -3,9 +3,13 @@
 import { useCallback, useState, type FormEvent, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
-import { CircleUserRound } from "lucide-react";
+import { CircleUserRound, RotateCcw, Save } from "lucide-react";
 import { EmailForm, PasswordForm } from "@/components/account-forms";
+import { Button } from "@/components/ui/Button";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { RadioGroup } from "@/components/ui/RadioGroup";
+import { Tabs } from "@/components/ui/Tabs";
+import { AVATAR_UPLOAD_CLASS, FORM_CONTROL_CLASS, FORM_LABEL_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
 
 type Profile = {
   id: string;
@@ -148,10 +152,11 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
       <GlassCard className="p-8" variant="admin">
         <div className="personal-center">
           <aside className="personal-profile-summary">
-        <button
+        <Button
           ref={avatarButtonRef}
           aria-label="更换头像"
           className="personal-avatar"
+          variant="secondary"
           onClick={() => setAvatarOpen(true)}
           type="button"
         >
@@ -167,7 +172,7 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
             <CircleUserRound aria-hidden="true" size={58} strokeWidth={1.2} />
           )}
           <span aria-hidden="true">+</span>
-        </button>
+        </Button>
         <h2>{profile.displayName || "未设置昵称"}</h2>
         <dl>
           <div><dt>邮箱</dt><dd>{profile.email}</dd></div>
@@ -179,20 +184,21 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
         </dl>
           </aside>
           <div className="personal-profile-editor">
-        {!forcePasswordChange ? <div aria-label="个人中心设置" className="personal-tabs" role="tablist">
-          <button aria-selected={tab === "basic"} onClick={() => setTab("basic")} role="tab" type="button">基础信息</button>
-          <button aria-selected={tab === "email"} onClick={() => setTab("email")} role="tab" type="button">修改邮箱</button>
-          <button aria-selected={tab === "password"} onClick={() => setTab("password")} role="tab" type="button">修改密码</button>
-        </div> : null}
+        {!forcePasswordChange ? <Tabs
+          ariaLabel="个人中心设置"
+          items={[{ value: "basic", label: "基础信息" }, { value: "email", label: "修改邮箱" }, { value: "password", label: "修改密码" }]}
+          onValueChange={(value) => setTab(value as Tab)}
+          value={tab}
+        /> : null}
         {tab === "basic" ? (
           <form className="account-form personal-profile-form" onSubmit={saveBasics}>
             {error ? <p className="form-error" role="alert">{error}</p> : null}
             {notice ? <p className="account-notice" role="status">{notice}</p> : null}
-            <label className="form-field" htmlFor="profile-display-name"><span>昵称</span><input className="rounded-lg focus:border-[#1B4332] focus:ring-2 focus:ring-[#1B4332]/20 focus:outline-none" id="profile-display-name" maxLength={80} onChange={(event) => setDisplayName(event.target.value)} required value={displayName} /></label>
-            <label className="form-field" htmlFor="profile-phone"><span>手机号</span><input className="rounded-lg focus:border-[#1B4332] focus:ring-2 focus:ring-[#1B4332]/20 focus:outline-none" autoComplete="tel" id="profile-phone" onChange={(event) => setPhone(event.target.value)} placeholder="中国大陆 11 位号码或 + 国家区号" value={phone} /></label>
-            <fieldset className="profile-gender-field"><legend>性别</legend>{([["male", "男"], ["female", "女"], ["other", "其他"], ["undisclosed", "不愿透露"]] as const).map(([value, label]) => <label key={value}><input checked={gender === value} name="gender" onChange={() => setGender(value)} type="radio" value={value} />{label}</label>)}</fieldset>
-            <label className="form-field" htmlFor="profile-introduction"><span>个人介绍</span><textarea className="rounded-lg focus:border-[#1B4332] focus:ring-2 focus:ring-[#1B4332]/20 focus:outline-none" id="profile-introduction" maxLength={500} onChange={(event) => setIntroduction(event.target.value)} rows={5} value={introduction} /></label>
-            <div className="profile-form-actions"><button className="profile-save-button rounded-lg bg-[#1B4332] text-[#ECFDF5] hover:bg-[#143326]" disabled={submitting} type="submit">{submitting ? "保存中…" : "保存"}</button><button className="button-secondary" disabled={submitting} onClick={resetBasics} type="button">重置</button></div>
+            <label className="form-field" htmlFor="profile-display-name"><span className={FORM_LABEL_CLASS}>昵称</span><input className={FORM_CONTROL_CLASS} id="profile-display-name" maxLength={80} onChange={(event) => setDisplayName(event.target.value)} required value={displayName} /></label>
+            <label className="form-field" htmlFor="profile-phone"><span className={FORM_LABEL_CLASS}>手机号</span><input className={FORM_CONTROL_CLASS} autoComplete="tel" id="profile-phone" onChange={(event) => setPhone(event.target.value)} placeholder="中国大陆 11 位号码或 + 国家区号" value={phone} /></label>
+            <fieldset className="profile-gender-field"><legend className={FORM_LABEL_CLASS}>性别</legend><RadioGroup name="gender" onValueChange={setGender} options={[{ value: "male", label: "男" }, { value: "female", label: "女" }, { value: "other", label: "其他" }, { value: "undisclosed", label: "不愿透露" }]} value={gender} /></fieldset>
+            <label className="form-field" htmlFor="profile-introduction"><span className={FORM_LABEL_CLASS}>个人介绍</span><textarea className={`${TEXTAREA_CONTROL_CLASS} min-h-[110px] resize-y`} id="profile-introduction" maxLength={500} onChange={(event) => setIntroduction(event.target.value)} rows={5} value={introduction} /></label>
+            <div className="profile-form-actions flex items-center gap-3 pt-2"><Button disabled={submitting} icon={<Save className="w-3.5 h-3.5 shrink-0" />} type="submit">{submitting ? "保存中…" : "保存"}</Button><Button icon={<RotateCcw className="w-3.5 h-3.5 shrink-0" />} disabled={submitting} onClick={resetBasics} type="button" variant="neutral">重置</Button></div>
           </form>
         ) : tab === "email" ? <EmailForm currentEmail={profile.email} /> : <PasswordForm requireDisplayName={forcePasswordChange && !profile.displayName} />}
           </div>
@@ -226,9 +232,10 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
               )}
             </div>
             <label className="form-field">
-              <span>JPEG、PNG 或 WebP，最大 5 MB</span>
+              <span className={FORM_LABEL_CLASS}>JPEG、PNG 或 WebP，最大 5 MB</span>
               <input
                 accept="image/jpeg,image/png,image/webp"
+                className={`${FORM_CONTROL_CLASS} ${AVATAR_UPLOAD_CLASS}`}
                 onChange={(event) => {
                   const file = event.target.files?.[0];
                   if (avatarPreview) URL.revokeObjectURL(avatarPreview);
@@ -254,17 +261,16 @@ export function PersonalCenter({ initialProfile, activeTab = "basic", forcePassw
               />
             </label>
             <div className="profile-form-actions">
-              <button disabled={!avatarFile || avatarBusy} type="submit">
+              <Button disabled={!avatarFile || avatarBusy} type="submit">
                 {avatarBusy ? "上传中…" : "确认并上传"}
-              </button>
-              <button
-                className="button-secondary"
+              </Button>
+              <Button
                 disabled={avatarBusy}
                 onClick={closeAvatarDialog}
                 type="button"
-              >
+                variant="neutral">
                 取消
-              </button>
+              </Button>
             </div>
           </form>
         </dialog>

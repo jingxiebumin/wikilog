@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import type { QaMessage, QaSession } from "@/lib/qa/service";
+import { FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
 
 type SessionSummary = Omit<QaSession, "messages">;
 
@@ -117,8 +118,8 @@ export function AdminQa({
         </div>
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         <form className="qa-form" onSubmit={submit}>
-          {canSelectModel ? <label className="form-field"><span>模型</span><select onChange={(event) => setModelId(event.target.value)} value={modelId}>{models.map((model) => <option key={model} value={model}>{model}</option>)}</select></label> : null}
-          <label className="form-field"><span>问题</span><textarea maxLength={4000} onChange={(event) => setQuestion(event.target.value)} value={question} /></label>
+          {canSelectModel ? <label className="form-field"><span>模型</span><select className={FORM_SELECT_CLASS} onChange={(event) => setModelId(event.target.value)} value={modelId}>{models.map((model) => <option key={model} value={model}>{model}</option>)}</select></label> : null}
+          <label className="form-field"><span>问题</span><textarea className={`${TEXTAREA_CONTROL_CLASS} min-h-[90px] resize-y`} maxLength={4000} onChange={(event) => setQuestion(event.target.value)} value={question} /></label>
           <p className="form-help">回答会附上已发布文章中的原文依据；证据不足时将拒绝回答。</p>
           <div className="qa-form-footer"><span>{Array.from(question).length} / 2,000</span><button disabled={busy || !question.trim() || Array.from(question).length > 2000} type="submit">{busy ? "处理中…" : "提问"}</button></div>
         </form>

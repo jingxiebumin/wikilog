@@ -1,6 +1,9 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { FilePlus, GitMerge } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { FORM_CONTROL_CLASS, FORM_LABEL_CLASS, FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
 
 type WikiVersion = {
   id: string;
@@ -174,9 +177,9 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
 
   return (
     <div className="admin-article-manager">
-      <div className="admin-article-actions">
-        <button onClick={startNewPage} type="button">创建 Wiki 页面</button>
-        <button className="button-secondary rounded-lg" onClick={() => setMergeOpen(true)} type="button">合并页面</button>
+      <div className="admin-article-actions flex items-center gap-3">
+        <Button icon={<FilePlus className="w-3.5 h-3.5 shrink-0" />} onClick={startNewPage} type="button" variant="primary">创建 Wiki 页面</Button>
+        <Button icon={<GitMerge className="w-3.5 h-3.5 shrink-0" />} onClick={() => setMergeOpen(true)} type="button" variant="primary">合并页面</Button>
       </div>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       {notice ? <p className="account-notice" role="status">{notice}</p> : null}
@@ -207,9 +210,9 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
         <form onSubmit={saveDraft}>
           <h2>{editingSlug ? `编辑 ${editingSlug}` : "新建 Wiki 页面"}</h2>
           <p>保存后只更新待发布草稿；当前公开页面会保持不变。</p>
-          <label className="form-field"><span>页面地址</span><input autoComplete="off" disabled={Boolean(editingSlug)} maxLength={120} onChange={(event) => setEditor({ ...editor, slug: event.target.value })} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="database-transactions" required value={editor.slug} /></label>
-          <label className="form-field"><span>页面标题</span><input maxLength={160} onChange={(event) => setEditor({ ...editor, title: event.target.value })} required value={editor.title} /></label>
-          <label className="form-field"><span>正文</span><textarea onChange={(event) => setEditor({ ...editor, body: event.target.value })} required rows={9} value={editor.body} /></label>
+          <label className="form-field"><span className={FORM_LABEL_CLASS}>页面地址</span><input className={FORM_CONTROL_CLASS} autoComplete="off" disabled={Boolean(editingSlug)} maxLength={120} onChange={(event) => setEditor({ ...editor, slug: event.target.value })} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="database-transactions" required value={editor.slug} /></label>
+          <label className="form-field"><span className={FORM_LABEL_CLASS}>页面标题</span><input className={FORM_CONTROL_CLASS} maxLength={160} onChange={(event) => setEditor({ ...editor, title: event.target.value })} required value={editor.title} /></label>
+          <label className="form-field"><span className={FORM_LABEL_CLASS}>正文</span><textarea className={`${TEXTAREA_CONTROL_CLASS} min-h-[180px] resize-y`} onChange={(event) => setEditor({ ...editor, body: event.target.value })} required rows={9} value={editor.body} /></label>
           <fieldset className="admin-wiki-options"><legend>有效文章来源</legend>
             {publishedArticles.length === 0 ? <p className="form-help">当前没有可引用的已发布文章。</p> : publishedArticles.map((article) => (
               <label key={article.id}><input checked={editor.sourceIds.includes(article.id)} onChange={() => setEditor({ ...editor, sourceIds: toggleValue(editor.sourceIds, article.id) })} type="checkbox" />{article.title} · {article.slug}</label>
@@ -247,8 +250,8 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
         <form onSubmit={mergePages}>
           <h2>合并 Wiki 页面</h2>
           <p>系统汇总来源文章和相关页面；合并草稿发布前，两页保持原样。</p>
-          <label className="form-field"><span>并入页面</span><select onChange={(event) => setMerge({ ...merge, sourceSlug: event.target.value })} required value={merge.sourceSlug}><option value="">选择并入页面</option>{mergeablePages.map((page) => <option key={page.slug} value={page.slug}>{page.current?.title} · {page.slug}</option>)}</select></label>
-          <label className="form-field"><span>保留页面</span><select onChange={(event) => setMerge({ ...merge, targetSlug: event.target.value })} required value={merge.targetSlug}><option value="">选择保留页面</option>{mergeablePages.filter((page) => page.slug !== merge.sourceSlug).map((page) => <option key={page.slug} value={page.slug}>{page.current?.title} · {page.slug}</option>)}</select></label>
+          <label className="form-field"><span className={FORM_LABEL_CLASS}>并入页面</span><select className={FORM_SELECT_CLASS} onChange={(event) => setMerge({ ...merge, sourceSlug: event.target.value })} required value={merge.sourceSlug}><option value="">选择并入页面</option>{mergeablePages.map((page) => <option key={page.slug} value={page.slug}>{page.current?.title} · {page.slug}</option>)}</select></label>
+          <label className="form-field"><span className={FORM_LABEL_CLASS}>保留页面</span><select className={FORM_SELECT_CLASS} onChange={(event) => setMerge({ ...merge, targetSlug: event.target.value })} required value={merge.targetSlug}><option value="">选择保留页面</option>{mergeablePages.filter((page) => page.slug !== merge.sourceSlug).map((page) => <option key={page.slug} value={page.slug}>{page.current?.title} · {page.slug}</option>)}</select></label>
           <div className="admin-article-actions"><button disabled={busy || mergeablePages.length < 2} type="submit">{busy ? "处理中…" : "准备合并草稿"}</button><button className="button-secondary" disabled={busy} onClick={() => setMergeOpen(false)} type="button">取消</button></div>
         </form>
       </dialog> : null}

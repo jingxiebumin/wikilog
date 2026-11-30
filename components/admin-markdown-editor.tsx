@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Bold, Code2, Heading2, ImagePlus, Italic, Link2, List, ListOrdered, Pilcrow, Quote, Redo2, Strikethrough, Undo2 } from "lucide-react";
 import { RichArticleBody } from "@/components/article-body";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { FORM_CONTROL_CLASS, FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
 import type { ArticleContent } from "@/lib/content";
 import { articleContentToMarkdown, markdownToRichText } from "@/lib/articles/markdown-document";
 
@@ -176,14 +177,14 @@ export function AdminMarkdownEditor({ categories, tags, initialArticle }: { cate
         <button className="rounded-lg bg-[#1B4332] px-5 py-2 text-sm font-medium text-[#ECFDF5] transition-colors hover:bg-[#143326] disabled:opacity-50" disabled={busy || Boolean(newArticleId)} onClick={() => setPublishOpen((open) => !open)} type="button">{initialArticle ? "保存更新" : "发布"}</button>
         {publishOpen ? <div className="absolute right-0 top-12 z-30 w-[440px] max-w-[92vw] space-y-5 rounded-2xl border border-zinc-200 bg-white p-6 shadow-xl">
           <div className="flex items-start justify-between gap-3"><div><h2 className="text-base font-semibold text-zinc-900">{initialArticle ? "保存文章更新" : "发布文章"}</h2><p className="mt-1 text-xs text-zinc-500">确认分类、标签和文章日期</p></div><button aria-label="关闭发布面板" className="text-zinc-400 hover:text-zinc-700" onClick={() => setPublishOpen(false)} type="button">×</button></div>
-          <label className="block space-y-1.5 text-sm font-medium text-zinc-700">分类（必选）<select className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm" onChange={(event) => update({ category: event.target.value })} required value={draft.category}><option value="">选择分类</option>{categories.map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}</select></label>
+          <label className="block space-y-1.5 text-sm font-medium text-zinc-700">分类（必选）<select className={FORM_SELECT_CLASS} onChange={(event) => update({ category: event.target.value })} required value={draft.category}><option value="">选择分类</option>{categories.map((item) => <option key={item.slug} value={item.slug}>{item.name}</option>)}</select></label>
           <fieldset className="space-y-2"><legend className="text-sm font-medium text-zinc-700">标签（最多选择 2 个）</legend><div className="flex flex-wrap gap-2">{tags.map((item) => {
             const selected = draft.tags.includes(item.slug);
             const disabled = !selected && draft.tags.length >= 2;
             return <label className={`cursor-pointer rounded-full border px-3 py-1 text-xs transition-colors ${selected ? "border-[#1B4332]/30 bg-emerald-900/[0.12] font-medium text-[#1B4332]" : disabled ? "cursor-not-allowed border-zinc-100 bg-zinc-50 text-zinc-300" : "border-zinc-200 text-zinc-600 hover:border-zinc-400"}`} key={item.slug}><input checked={selected} className="sr-only" disabled={disabled} onChange={() => update({ tags: selected ? draft.tags.filter((tag) => tag !== item.slug) : [...draft.tags, item.slug] })} type="checkbox" />{item.name}</label>;
           })}</div></fieldset>
-          <label className="block space-y-1.5 text-sm font-medium text-zinc-700">文章日期<input className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm" onChange={(event) => update({ publishedAt: event.target.value })} required type="date" value={draft.publishedAt} /></label>
-          <label className="block space-y-1.5 text-sm font-medium text-zinc-700">摘要（可选）<textarea className="w-full resize-y rounded-lg border border-zinc-200 px-3 py-2 text-sm font-normal" maxLength={500} onChange={(event) => update({ summary: event.target.value })} rows={3} value={draft.summary} /></label>
+        <label className="block space-y-1.5 text-sm font-medium text-zinc-700">文章日期<input className={FORM_CONTROL_CLASS} onChange={(event) => update({ publishedAt: event.target.value })} required type="date" value={draft.publishedAt} /></label>
+        <label className="block space-y-1.5 text-sm font-medium text-zinc-700">摘要（可选）<textarea className={`${TEXTAREA_CONTROL_CLASS} font-normal resize-y`} maxLength={500} onChange={(event) => update({ summary: event.target.value })} rows={3} value={draft.summary} /></label>
           {error ? <p className="text-sm text-rose-700" role="alert">{error}</p> : null}
           <div className="flex justify-end gap-2"><button className="rounded-lg px-4 py-2 text-sm text-zinc-600 hover:bg-zinc-100" onClick={() => setPublishOpen(false)} type="button">取消</button><button className="rounded-lg bg-[#1B4332] px-4 py-2 text-sm font-medium text-[#ECFDF5] transition-colors hover:bg-[#143326] disabled:opacity-50" disabled={busy} onClick={() => void publish()} type="button">{busy ? (initialArticle ? "保存中…" : "发布中…") : (initialArticle ? "保存更新" : "确定并发布")}</button></div>
         </div> : null}

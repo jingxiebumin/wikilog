@@ -3,6 +3,7 @@
 import { Eye, EyeOff } from "lucide-react";
 import type { InputHTMLAttributes, FocusEventHandler } from "react";
 import { useState } from "react";
+import { FIELD_ERROR_CLASS, FORM_LABEL_CLASS, PASSWORD_CONTROL_CLASS, PASSWORD_TOGGLE_CLASS } from "@/components/ui/FormControls";
 
 type PasswordInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & {
   label: string;
@@ -15,19 +16,19 @@ export function PasswordInput({ label, error, id, name, onBlur, ...props }: Pass
   const inputId = id ?? name;
   return (
     <label className="form-field" htmlFor={inputId}>
-      <span>{label}</span>
+      <span className={FORM_LABEL_CLASS}>{label}</span>
       <span className="password-input-wrap">
-        <input {...props} aria-describedby={error ? `${inputId}-error` : undefined} aria-invalid={Boolean(error)} id={inputId} name={name} onBlur={onBlur} type={visible ? "text" : "password"} />
+        <input className={PASSWORD_CONTROL_CLASS} {...props} aria-describedby={error ? `${inputId}-error` : undefined} aria-invalid={Boolean(error)} id={inputId} name={name} onBlur={onBlur} type={visible ? "text" : "password"} />
         <button
           aria-label={visible ? "隐藏密码" : "显示密码"}
-          className="password-visibility"
+          className={`password-visibility ${PASSWORD_TOGGLE_CLASS}`}
           onClick={() => setVisible((current) => !current)}
           type="button"
         >
           {visible ? <EyeOff aria-hidden="true" size={16} /> : <Eye aria-hidden="true" size={16} />}
         </button>
       </span>
-      {error ? <span className="field-error" id={`${inputId}-error`} role="alert">{error}</span> : null}
+      {error ? <span className={FIELD_ERROR_CLASS} id={`${inputId}-error`} role="alert">{error}</span> : null}
     </label>
   );
 }

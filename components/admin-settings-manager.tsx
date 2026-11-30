@@ -1,6 +1,9 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { Button } from "@/components/ui/Button";
+import { Tabs } from "@/components/ui/Tabs";
+import { FIELD_ERROR_CLASS, FORM_CONTROL_CLASS, FORM_LABEL_CLASS } from "@/components/ui/FormControls";
 
 type TaxonomyType = "category" | "tag";
 type TaxonomyItem = { id: string; slug: string; name: string };
@@ -92,15 +95,17 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
 
   return (
     <div className="admin-settings-manager">
-      <div aria-label="系统设置类型" className="personal-tabs" role="tablist">
-        <button aria-selected={selectedType === "category"} onClick={() => setSelectedType("category")} role="tab" type="button">文章分类</button>
-        <button aria-selected={selectedType === "tag"} onClick={() => setSelectedType("tag")} role="tab" type="button">文章标签</button>
-      </div>
+      <Tabs
+        ariaLabel="系统设置类型"
+        items={[{ value: "category", label: "文章分类" }, { value: "tag", label: "文章标签" }]}
+        onValueChange={(value) => setSelectedType(value as TaxonomyType)}
+        value={selectedType}
+      />
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       {notice ? <p className="account-notice" role="status">{notice}</p> : null}
       <div className="admin-reader-toolbar">
         <p className="form-help">{selectedType === "category" ? "每篇文章选择一个分类。" : "每篇文章最多选择两个标签。"}</p>
-        <button className="add-taxonomy-button rounded-lg bg-[#1B4332] hover:bg-[#143326] text-[#ECFDF5] px-4 py-2 text-sm font-medium" disabled={busy} onClick={openCreate} type="button">添加{typeLabel}</button>
+        <Button className="add-taxonomy-button" disabled={busy} onClick={openCreate} type="button">添加{typeLabel}</Button>
       </div>
       <div className="admin-reader-table-wrap">
         <table className="admin-reader-table">
@@ -110,8 +115,8 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
               <tr key={item.id}>
                 <td>{item.name}</td><td><code>{item.slug}</code></td>
                 <td><div className="admin-reader-actions">
-                  <button className="taxonomy-edit-button rounded-lg" disabled={busy} onClick={() => openEdit(item)} type="button">改名</button>
-                  <button className="taxonomy-delete-button bg-white border border-zinc-200 text-zinc-600 hover:border-rose-300 hover:text-rose-700 hover:bg-rose-50/70 rounded-lg px-2.5 py-1 text-xs" disabled={busy} onClick={() => void remove(item)} type="button">删除</button>
+                  <Button className="taxonomy-edit-button" disabled={busy} onClick={() => openEdit(item)} size="sm" type="button" variant="secondary">改名</Button>
+                  <Button className="taxonomy-delete-button" disabled={busy} onClick={() => void remove(item)} size="sm" type="button" variant="danger">删除</Button>
                 </div></td>
               </tr>
             ))}
@@ -122,10 +127,10 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
       {dialogOpen ? <dialog aria-labelledby="taxonomy-dialog-title" className="admin-reader-dialog" open>
         <form className="account-form" onSubmit={save}>
           <h2 id="taxonomy-dialog-title">{editing ? `修改${typeLabel}名称` : `添加${typeLabel}`}</h2>
-          {error ? <p className="form-error" role="alert">{error}</p> : null}
-          {!editing ? <label className="form-field"><span>稳定标识</span><input autoComplete="off" maxLength={80} onChange={(event) => setSlug(event.target.value)} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="例如 engineering" required value={slug} /><small>使用小写英文、数字和连字符；创建后不再更改。</small></label> : null}
-          <label className="form-field"><span>显示名称</span><input autoComplete="off" maxLength={80} onChange={(event) => setName(event.target.value)} required value={name} /></label>
-          <div className="profile-form-actions"><button disabled={busy} type="submit">{busy ? "保存中…" : "保存"}</button><button className="button-secondary" disabled={busy} onClick={() => setDialogOpen(false)} type="button">取消</button></div>
+          {error ? <p className={FIELD_ERROR_CLASS} role="alert">{error}</p> : null}
+          {!editing ? <label className="form-field"><span className={FORM_LABEL_CLASS}>稳定标识</span><input className={FORM_CONTROL_CLASS} autoComplete="off" maxLength={80} onChange={(event) => setSlug(event.target.value)} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="例如 engineering" required value={slug} /><small>使用小写英文、数字和连字符；创建后不再更改。</small></label> : null}
+          <label className="form-field"><span className={FORM_LABEL_CLASS}>显示名称</span><input className={FORM_CONTROL_CLASS} autoComplete="off" maxLength={80} onChange={(event) => setName(event.target.value)} required value={name} /></label>
+          <div className="profile-form-actions"><Button disabled={busy} type="submit">{busy ? "保存中…" : "保存"}</Button><Button variant="neutral" disabled={busy} onClick={() => setDialogOpen(false)} type="button">取消</Button></div>
         </form>
       </dialog> : null}
     </div>
