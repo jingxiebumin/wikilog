@@ -39,6 +39,7 @@ describe("Wiki repository", () => {
       "0007_reader_profile_audit.sql", "0008_personal_center.sql", "0009_article_images.sql",
       "0010_qa.sql", "0011_wiki.sql", "0012_wiki_generation.sql",
       "0014_current_article_management.sql", "0015_wiki_single_draft.sql",
+      "0017_wiki_soft_delete.sql",
     ]) {
       await database.exec(await readFile(path.join(process.cwd(), "db/migrations", file), "utf8"));
     }
@@ -257,6 +258,33 @@ describe("Wiki repository", () => {
       slug: "database-transactions", title: "数据库事务", body: "事务正文。",
       sourceArticleVersionIds: [sourceArticleVersionId], relatedSlugs: ["database-indexes"],
     }, adminId)).rejects.toThrow("相关 Wiki 页面当前不可用。");
+  });
+
+  it("flattens multi-level merge redirects and soft deletes every alias when deleting the final target", async () => {
+    const createPage = async (slug: string, sourceId: string) => {
+      const page = await saveWikiPageDraft({ slug, title: slug, body: `${slug} 正文`, sourceArticleVersionIds: [sourceId], relatedSlugs: [] }, adminId);
+      await publishWikiPageVersion(page.pageId, page.versionId, adminId);
+      return page;
+    };
+    const a = await createPage("redirect-a", sourceArticleVersionId);
+    const b = await createPage("redirect-b", sourceArticleVersionId);
+    const c = await createPage("redirect-c", sourceArticleVersionId);
+    const ab = await mergeWikiPages("redirect-a", "redirect-b", adminId);
+    await publishWikiPageVersion(ab.pageId, ab.versionId, adminId);
+    const bc = await mergeWikiPages("redirect-b", "redirect-c", adminId);
+    await publishWikiPageVersion(bc.pageId, bc.versionId, adminId);
+
+    await expect(findPublishedWikiPage("redirect-a")).resolves.toMatchObject({ redirectTo: "/wiki/redirect-c" });
+    await expect(findPublishedWikiPage("redirect-b")).resolves.toMatchObject({ redirectTo: "/wiki/redirect-c" });
+    const deleted = await (await import("./repository")).softDeleteWikiPage("redirect-c", adminId);
+    expect(deleted.deletedSlugs.sort()).toEqual(["redirect-a", "redirect-b", "redirect-c"]);
+    await expect(findPublishedWikiPage("redirect-a")).resolves.toBeUndefined();
+    await expect(listPublishedWikiPages()).resolves.toEqual([]);
+    await expect(getWikiPageHistory("redirect-c")).resolves.toEqual([]);
+    const retained = await database.query<{ count: number }>(`SELECT count(*)::int AS count FROM wiki_page_versions WHERE page_id = ANY($1::uuid[])`, [[a.pageId, b.pageId, c.pageId]]);
+    expect(retained.rows[0].count).toBeGreaterThan(0);
+    await expect(saveWikiPageDraft({ slug: "redirect-c", title: "reuse", body: "forbidden", sourceArticleVersionIds: [sourceArticleVersionId], relatedSlugs: [] }, adminId))
+      .rejects.toThrow("Wiki 页面不存在或已合并。");
   });
 
   it("rejects candidate relationships to unknown or merged pages", async () => {

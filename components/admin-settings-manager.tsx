@@ -7,7 +7,7 @@ import { FORM_CONTROL_CLASS, FORM_LABEL_CLASS } from "@/components/ui/FormContro
 import { TextActionButton } from "@/components/ui/TextActionButton";
 import { ADMIN_TABLE_ACTIONS_CLASS, ADMIN_TABLE_CELL_CLASS, ADMIN_TABLE_CLASS, ADMIN_TABLE_CONTAINER_CLASS, ADMIN_TABLE_HEAD_CLASS, ADMIN_TABLE_HEADER_CELL_CLASS, ADMIN_TABLE_ROW_CLASS } from "@/components/ui/AdminDataTable";
 import { toast } from "@/components/toast";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 
 type TaxonomyType = "category" | "tag";
 type TaxonomyItem = { id: string; slug: string; name: string };
@@ -82,6 +82,7 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
       await requestJson(`/api/admin/settings?type=${selectedType}&id=${encodeURIComponent(item.id)}`, "DELETE");
       await reload();
       toast.success(`${typeLabel}已删除。`);
+      setPendingRemoval(undefined);
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : `${typeLabel}删除失败。`);
     } finally {
@@ -118,11 +119,11 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
           </tbody>
         </table>
       </div>
-      <ConfirmDialog
+      <ConfirmModal
         confirmLabel="确认删除"
         message={pendingRemoval ? `确定删除“${pendingRemoval.name}”吗？已被文章使用的${typeLabel}不能删除。` : ""}
         onCancel={() => setPendingRemoval(undefined)}
-        onConfirm={() => { if (pendingRemoval) { const item = pendingRemoval; setPendingRemoval(undefined); void remove(item); } }}
+        onConfirm={() => { if (pendingRemoval) { const item = pendingRemoval; void remove(item); } }}
         open={Boolean(pendingRemoval)}
         title={`删除${typeLabel}`}
       />

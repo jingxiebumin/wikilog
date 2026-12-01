@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { FORM_CONTROL_CLASS, FORM_SELECT_CLASS } from "@/components/ui/FormControls";
 import { TextActionButton } from "@/components/ui/TextActionButton";
 import { toast } from "@/components/toast";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { ADMIN_TABLE_ACTIONS_CLASS, ADMIN_TABLE_CELL_CLASS, ADMIN_TABLE_CLASS, ADMIN_TABLE_CONTAINER_CLASS, ADMIN_TABLE_HEAD_CLASS, ADMIN_TABLE_HEADER_CELL_CLASS, ADMIN_TABLE_ROW_CLASS } from "@/components/ui/AdminDataTable";
 
 type Option = { slug: string; name: string };
@@ -44,7 +44,7 @@ export function AdminArticleManager({ initialResult, categories, tags }: { initi
       if (!response.ok) throw new Error(payload.error ?? "操作失败，请稍后重试。");
       await reload(result.page); toast.success(`文章已${labels[action]}。`);
     } catch (caught) { toast.error(caught instanceof Error ? caught.message : "操作失败。"); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setPendingChange(undefined); }
   }
 
   function askChange(article: Article, action: "hide" | "restore" | "delete") {
@@ -76,11 +76,11 @@ export function AdminArticleManager({ initialResult, categories, tags }: { initi
         <button className="rounded-lg border border-zinc-200 bg-white/80 px-3.5 py-1.5 text-sm font-medium text-zinc-700 transition-colors hover:border-[#1B4332] hover:text-[#1B4332] disabled:pointer-events-none disabled:opacity-40" disabled={busy || result.page >= totalPages} onClick={() => void reload(result.page + 1).catch((caught: unknown) => toast.error(caught instanceof Error ? caught.message : "文章列表加载失败。"))} type="button">下一页</button>
       </div>
     </div>
-    <ConfirmDialog
+    <ConfirmModal
       confirmLabel={pendingChange?.action === "delete" ? "确认删除" : pendingChange?.action === "hide" ? "确认下架" : "确认上架"}
       message={pendingChange ? `确认${pendingChange.action === "delete" ? "删除" : pendingChange.action === "hide" ? "下架" : "上架"}“${pendingChange.article.title}”？` : ""}
       onCancel={() => setPendingChange(undefined)}
-      onConfirm={() => { if (pendingChange) { const current = pendingChange; setPendingChange(undefined); void change(current.article, current.action); } }}
+      onConfirm={() => { if (pendingChange) { const current = pendingChange; void change(current.article, current.action); } }}
       open={Boolean(pendingChange)}
       title="确认文章操作"
     />

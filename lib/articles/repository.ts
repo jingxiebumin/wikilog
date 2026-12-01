@@ -357,17 +357,48 @@ export async function publishArticleVersion(versionId: string, actorId: string):
 }
 
 export async function setArticleVisibility(slug: string, action: "hide" | "delete" | "restore", actorId: string): Promise<void> {
-  const result = await database().query(`
+  const client = await database().connect();
+  try {
+    await client.query("BEGIN");
+    const locked = await client.query<{ id: string; archived_at: Date | null }>(`
+      SELECT id, archived_at FROM articles
+      WHERE (public_id = $1 OR slug = $1) AND del_flag = false AND deleted_at IS NULL
+      FOR UPDATE
+    `, [slug]);
+    const article = locked.rows[0];
+    if (!article || (action === "delete" && !article.archived_at)) {
+      throw new Error(action === "delete" ? "请先下架文章，再执行删除。" : "文章不存在或没有可恢复的已发布版本。");
+    }
+    if (action === "delete") {
+      const references = await client.query<{ page_slug: string }>(`
+        SELECT page.slug AS page_slug
+        FROM wiki_page_version_sources source
+        JOIN wiki_page_versions version ON version.id = source.page_version_id
+          AND version.del_flag = false AND version.status IN ('draft', 'published')
+        JOIN wiki_pages page ON page.id = version.page_id AND page.del_flag = false
+        JOIN article_versions article_version ON article_version.id = source.article_version_id
+          AND article_version.article_id = $1
+        WHERE source.del_flag = false
+          AND (version.status = 'draft' OR page.current_published_version_id = version.id)
+        LIMIT 1
+      `, [article.id]);
+      if (references.rows[0]) throw new Error(`文章仍被 Wiki 页面“${references.rows[0].page_slug}”引用。请先移除来源并发布 Wiki 更新，或删除该 Wiki 页面。`);
+    }
+    const result = await client.query(`
     UPDATE articles SET
       archived_at = CASE WHEN $2 = 'hide' THEN now() WHEN $2 = 'restore' THEN NULL ELSE archived_at END,
       deleted_at = CASE WHEN $2 = 'delete' THEN now() WHEN $2 = 'restore' THEN NULL ELSE deleted_at END,
       del_flag = CASE WHEN $2 = 'delete' THEN true WHEN $2 = 'restore' THEN false ELSE del_flag END,
       updated_at = now(), updated_by = $3
-    WHERE (public_id = $1 OR slug = $1)
-      AND del_flag = false AND deleted_at IS NULL
+    WHERE id = $1
       AND ($2 <> 'restore' OR (current_published_version_id IS NOT NULL AND archived_at IS NOT NULL))
       AND ($2 <> 'hide' OR archived_at IS NULL)
     RETURNING id
-  `, [slug, action, actorId]);
-  if (!result.rowCount) throw new Error("文章不存在或没有可恢复的已发布版本。");
+  `, [article.id, action, actorId]);
+    if (!result.rowCount) throw new Error("文章不存在或没有可恢复的已发布版本。");
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally { client.release(); }
 }

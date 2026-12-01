@@ -15,6 +15,7 @@ type WikiRepository = Pick<typeof repository,
   | "saveWikiPageDraft"
   | "publishWikiPageVersion"
   | "mergeWikiPages"
+  | "softDeleteWikiPage"
 >;
 
 function requireAdmin(session: Session) {
@@ -51,6 +52,11 @@ export function createWikiService(wikiRepository: WikiRepository = repository) {
       await enforceAdminManageRateLimit(`wiki:${targetSlug}`, meta?.ip ?? "unknown");
       return wikiRepository.mergeWikiPages(sourceSlug, targetSlug, session.id);
     },
+    async deletePage(session: Session, slug: string, meta?: RequestMeta) {
+      requireAdmin(session);
+      await enforceAdminManageRateLimit(`wiki:${slug}`, meta?.ip ?? "unknown");
+      return wikiRepository.softDeleteWikiPage(slug, session.id);
+    },
   };
 }
 
@@ -64,3 +70,4 @@ export const getAdminWikiPageHistory = wikiService.getPageHistory;
 export const saveAdminWikiPageDraft = wikiService.savePageDraft;
 export const publishAdminWikiPageVersion = wikiService.publishPageVersion;
 export const mergeAdminWikiPages = wikiService.mergePages;
+export const deleteAdminWikiPage = wikiService.deletePage;

@@ -8,7 +8,7 @@ import { FORM_CONTROL_CLASS, FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@
 import { TextActionButton } from "@/components/ui/TextActionButton";
 import { ADMIN_TABLE_ACTIONS_CLASS, ADMIN_TABLE_CELL_CLASS, ADMIN_TABLE_CLASS, ADMIN_TABLE_CONTAINER_CLASS, ADMIN_TABLE_HEAD_CLASS, ADMIN_TABLE_HEADER_CELL_CLASS, ADMIN_TABLE_ROW_CLASS } from "@/components/ui/AdminDataTable";
 import { toast } from "@/components/toast";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 
 type Reader = {
   id: string;
@@ -134,8 +134,7 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
     }
   }
 
-  async function confirmDelete(event: FormEvent) {
-    event.preventDefault();
+  async function confirmDelete() {
     if (!deleting) return;
     setBusyId(deleting.id);
     try {
@@ -193,14 +192,17 @@ export function AdminReaderManager({ initialReaders, initialSearch, includeDelet
         )}
       </section>
       {editing ? <EditReaderDialog onClose={() => setEditing(undefined)} onSaved={(updated) => { setReaders((current) => current.map((reader) => reader.id === updated.id ? updated : reader)); setEditing(undefined); toast.success("读者资料已保存。"); }} reader={editing} /> : null}
-      {deleting ? <dialog aria-labelledby="reader-delete-title" className="admin-reader-dialog" open>
-        <form className="account-form" onSubmit={confirmDelete}>
-          <h2 id="reader-delete-title">删除读者账号</h2><p>账号将被软删除，关联数据保留，会话立即失效。</p>
-          <label className="form-field"><span>删除原因（选填）</span><textarea className={`${TEXTAREA_CONTROL_CLASS} resize-y`} maxLength={500} onChange={(event) => setDeleteReason(event.target.value)} rows={3} value={deleteReason} /></label>
-          <div className="profile-form-actions"><Button disabled={busyId === deleting.id} type="submit" variant="danger">{busyId === deleting.id ? "处理中…" : "确认删除"}</Button><Button variant="neutral" onClick={() => setDeleting(undefined)} type="button">取消</Button></div>
-        </form>
-      </dialog> : null}
-      <ConfirmDialog
+      <ConfirmModal
+        confirmLabel="确认删除"
+        description={deleting ? <>确定删除读者账号 <strong className="text-zinc-900">{deleting.email}</strong> 吗？账号将被软删除，关联数据保留，会话立即失效。</> : undefined}
+        details={deleting ? <label className="block"><span className="mb-1.5 block font-medium">删除原因（选填）</span><textarea className={`${TEXTAREA_CONTROL_CLASS} w-full resize-y bg-white/80`} maxLength={500} onChange={(event) => setDeleteReason(event.target.value)} rows={3} value={deleteReason} /></label> : undefined}
+        onCancel={() => { if (!busyId) setDeleting(undefined); }}
+        onConfirm={() => void confirmDelete()}
+        open={Boolean(deleting)}
+        busy={Boolean(deleting && busyId === deleting.id)}
+        title="删除读者账号"
+      />
+      <ConfirmModal
         confirmLabel={pendingAction?.type === "reset" ? "重置密码" : "确认恢复"}
         message={pendingAction?.type === "reset" ? `确定将 ${pendingAction.reader.email} 的密码重置为 123456 吗？该读者下次登录时必须修改密码。` : pendingAction ? `确定恢复 ${pendingAction.reader.email} 吗？` : ""}
         onCancel={() => setPendingAction(undefined)}

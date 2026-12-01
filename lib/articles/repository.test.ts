@@ -41,7 +41,7 @@ describe("article version repository", () => {
     for (const file of [
       "0001_initial.sql", "0002_audit_fields.sql", "0003_reader_accounts.sql", "0004_article_sources.sql",
       "0005_favorites.sql", "0006_reader_status_audit.sql", "0007_reader_profile_audit.sql",
-      "0008_personal_center.sql", "0009_article_images.sql", "0010_qa.sql", "0011_wiki.sql", "0012_wiki_generation.sql", "0014_current_article_management.sql", "0015_wiki_single_draft.sql", "0016_rich_text_article_assets.sql",
+      "0008_personal_center.sql", "0009_article_images.sql", "0010_qa.sql", "0011_wiki.sql", "0012_wiki_generation.sql", "0014_current_article_management.sql", "0015_wiki_single_draft.sql", "0016_rich_text_article_assets.sql", "0017_wiki_soft_delete.sql",
     ]) {
       await database.exec(await readFile(path.join(process.cwd(), "db/migrations", file), "utf8"));
     }
@@ -106,6 +106,31 @@ describe("article version repository", () => {
       FROM articles
     `, [version.rows[0].id]);
     expect(restored.rows[0].visible).toBe(true);
+  });
+
+  it("rejects deleting a live article and blocks hidden article deletion while an active Wiki draft or publication cites it", async () => {
+    const article = await saveCurrentArticle({ ...parsed("Protected"), slug: "", tags: [], sourceMdx: "body", sourceFilename: "protected.md" }, adminId);
+    const version = (await database.query<{ id: string }>("SELECT id FROM article_versions WHERE article_id = (SELECT id FROM articles WHERE public_id = $1)", [article.articleId])).rows[0].id;
+    await database.query("UPDATE articles SET archived_at = NULL WHERE public_id = $1", [article.articleId]);
+    await expect(setArticleVisibility(article.articleId, "delete", adminId)).rejects.toThrow("请先下架文章");
+    await setArticleVisibility(article.articleId, "hide", adminId);
+    const secondArticle = await saveCurrentArticle({ ...parsed("Also protected"), slug: "", tags: [], sourceMdx: "body", sourceFilename: "also.md" }, adminId);
+    const secondVersion = (await database.query<{ id: string }>("SELECT id FROM article_versions WHERE article_id = (SELECT id FROM articles WHERE public_id = $1)", [secondArticle.articleId])).rows[0].id;
+    await database.query("UPDATE articles SET archived_at = NULL WHERE public_id = $1", [secondArticle.articleId]);
+    await setArticleVisibility(secondArticle.articleId, "hide", adminId);
+    const page = (await database.query<{ id: string }>("INSERT INTO wiki_pages (slug) VALUES ('protecting-topic') RETURNING id")).rows[0].id;
+    const published = (await database.query<{ id: string }>(`INSERT INTO wiki_page_versions (page_id, version_number, status, title, body) VALUES ($1,1,'published','Topic','Body') RETURNING id`, [page])).rows[0].id;
+    await database.query("UPDATE wiki_pages SET current_published_version_id = $2 WHERE id = $1", [page, published]);
+    await database.query("INSERT INTO wiki_page_version_sources (page_version_id, article_version_id) VALUES ($1,$2)", [published, version]);
+    await database.query("INSERT INTO wiki_page_version_sources (page_version_id, article_version_id) VALUES ($1,$2)", [published, secondVersion]);
+    await expect(setArticleVisibility(article.articleId, "delete", adminId)).rejects.toThrow("请先移除来源并发布 Wiki 更新，或删除该 Wiki 页面");
+    await expect(setArticleVisibility(secondArticle.articleId, "delete", adminId)).rejects.toThrow("请先移除来源并发布 Wiki 更新，或删除该 Wiki 页面");
+    const draft = (await database.query<{ id: string }>(`INSERT INTO wiki_page_versions (page_id, version_number, status, title, body) VALUES ($1,2,'draft','Draft','Body') RETURNING id`, [page])).rows[0].id;
+    await database.query("INSERT INTO wiki_page_version_sources (page_version_id, article_version_id) VALUES ($1,$2)", [draft, version]);
+    await database.query("UPDATE wiki_pages SET del_flag = true, deleted_at = now() WHERE id = $1", [page]);
+    await setArticleVisibility(article.articleId, "delete", adminId);
+    const deleted = await database.query<{ del_flag: boolean; body_kept: boolean }>(`SELECT a.del_flag, v.content_text = 'Protected' AS body_kept FROM articles a JOIN article_versions v ON v.article_id = a.id WHERE a.public_id = $1`, [article.articleId]);
+    expect(deleted.rows[0]).toEqual({ del_flag: true, body_kept: true });
   });
 
   it("keeps image assets scoped to versions and exposes only the current published article", async () => {

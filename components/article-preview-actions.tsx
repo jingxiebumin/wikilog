@@ -2,7 +2,7 @@
 
 import { toast } from "@/components/toast";
 import { useState } from "react";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 
 export function ArticlePreviewActions({ id, visibility }: { id: string; visibility: "visible" | "hidden" }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -21,7 +21,7 @@ export function ArticlePreviewActions({ id, visibility }: { id: string; visibili
   }
   return <>
     <span className="preview-actions"><span>{visibility === "visible" ? "当前上架" : "当前下架"}</span><button onClick={() => setConfirmOpen(true)} type="button">{label}</button></span>
-    <ConfirmDialog
+    <ConfirmModal
       confirmLabel={label}
       message={action === "hide" ? "确认下架这篇文章？" : "确认上架这篇文章？"}
       onCancel={() => setConfirmOpen(false)}

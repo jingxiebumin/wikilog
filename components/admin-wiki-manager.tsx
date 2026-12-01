@@ -7,6 +7,7 @@ import { FORM_CONTROL_CLASS, FORM_LABEL_CLASS, FORM_SELECT_CLASS, TEXTAREA_CONTR
 import { TextActionButton } from "@/components/ui/TextActionButton";
 import { ADMIN_TABLE_ACTIONS_CLASS, ADMIN_TABLE_CELL_CLASS, ADMIN_TABLE_CLASS, ADMIN_TABLE_CONTAINER_CLASS, ADMIN_TABLE_HEAD_CLASS, ADMIN_TABLE_HEADER_CELL_CLASS, ADMIN_TABLE_ROW_CLASS } from "@/components/ui/AdminDataTable";
 import { toast } from "@/components/toast";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 
 type WikiVersion = {
   id: string;
@@ -56,6 +57,7 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
   const [selectedPreview, setSelectedPreview] = useState<{ slug: string; version: WikiVersion }>();
   const [mergeOpen, setMergeOpen] = useState(false);
   const [merge, setMerge] = useState({ sourceSlug: "", targetSlug: "" });
+  const [pendingDelete, setPendingDelete] = useState<{ page: WikiPage; aliases: WikiPage[] }>();
   const [busy, setBusy] = useState(false);
 
   async function reloadPages() {
@@ -160,6 +162,32 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
     }
   }
 
+  function redirectsTo(targetSlug: string) {
+    return pages.filter((candidate) => {
+      if (candidate.state !== "merged") return false;
+      let redirect = candidate.redirectTo;
+      const seen = new Set<string>();
+      while (redirect && !seen.has(redirect)) {
+        if (redirect === targetSlug) return true;
+        seen.add(redirect);
+        redirect = pages.find(({ slug }) => slug === redirect)?.redirectTo;
+      }
+      return false;
+    });
+  }
+
+  async function deletePage(page: WikiPage) {
+    setBusy(true);
+    try {
+      await requestJson(`/api/admin/wiki/${encodeURIComponent(page.slug)}`, "DELETE", { confirmed: true });
+      await reloadPages();
+      setPendingDelete(undefined);
+      toast.success("Wiki 页面已删除。");
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "无法删除 Wiki 页面。");
+    } finally { setBusy(false); }
+  }
+
   function toggleValue(values: string[], value: string) {
     return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
   }
@@ -199,6 +227,7 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
                           {page.state === "active" ? <TextActionButton disabled={busy} onClick={() => void editPage(page)} variant="primary">编辑</TextActionButton> : null}
                           {current ? <TextActionButton disabled={busy} onClick={() => setSelectedPreview({ slug: page.slug, version: current })} variant="secondary">查看公开内容</TextActionButton> : null}
                           {page.state === "active" && draft ? <TextActionButton disabled={busy} onClick={() => setSelectedPreview({ slug: page.slug, version: draft })} variant="secondary">预览待发布草稿</TextActionButton> : null}
+                          <TextActionButton disabled={busy} onClick={() => setPendingDelete({ page, aliases: page.state === "active" ? redirectsTo(page.slug) : [] })} variant="danger">删除</TextActionButton>
                         </div>
                       </td>
                     </tr>
@@ -259,6 +288,16 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
           <div className="admin-article-actions"><Button disabled={busy || mergeablePages.length < 2} type="submit" variant="primary">{busy ? "处理中…" : "准备合并草稿"}</Button><Button disabled={busy} onClick={() => setMergeOpen(false)} type="button" variant="neutral">取消</Button></div>
         </form>
       </dialog> : null}
+      <ConfirmModal
+        confirmLabel="确认删除"
+        details={pendingDelete?.aliases.length ? <><strong>将一并删除合并别名：</strong><div>{pendingDelete.aliases.map(({ slug }) => slug).join("、")}</div></> : undefined}
+        description={pendingDelete ? <>确定删除 Wiki 页面 <strong className="text-zinc-900">{pendingDelete.page.current?.title ?? pendingDelete.page.slug}</strong>（<code className="text-zinc-900">{pendingDelete.page.slug}</code>）吗？删除后无法恢复。</> : undefined}
+        onCancel={() => { if (!busy) setPendingDelete(undefined); }}
+        onConfirm={() => { if (pendingDelete) void deletePage(pendingDelete.page); }}
+        open={Boolean(pendingDelete)}
+        busy={busy}
+        title="删除 Wiki 页面"
+      />
     </div>
   );
 }

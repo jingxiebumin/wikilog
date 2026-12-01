@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   savedDraft: undefined as unknown,
   published: undefined as unknown,
   merged: undefined as unknown,
+  deleted: undefined as unknown,
   metadata: undefined as unknown,
 }));
 
@@ -31,6 +32,7 @@ vi.mock("@/lib/wiki/service", () => ({
   saveAdminWikiPageDraft: vi.fn(async (_session, input, meta) => { state.savedDraft = input; state.metadata = meta; return { pageId: "page-id", versionId: "draft-id" }; }),
   publishAdminWikiPageVersion: vi.fn(async (_session, pageId, versionId, meta) => { state.published = { pageId, versionId }; state.metadata = meta; }),
   mergeAdminWikiPages: vi.fn(async (_session, sourceSlug, targetSlug, meta) => { state.merged = { sourceSlug, targetSlug }; state.metadata = meta; return { pageId: "target-id", versionId: "merge-draft-id" }; }),
+  deleteAdminWikiPage: vi.fn(async (_session, slug, meta) => { state.deleted = slug; state.metadata = meta; return { deletedSlugs: [slug, "alias"] }; }),
 }));
 
 describe("admin Wiki routes", () => {
@@ -97,6 +99,28 @@ describe("admin Wiki routes", () => {
     await expect(merged.json()).resolves.toMatchObject({ draft: { versionId: "merge-draft-id" } });
     expect(state.merged).toEqual({ sourceSlug: "old-topic", targetSlug: "new-topic" });
     expect(state.metadata).toEqual({ ip: "203.0.113.10" });
+  });
+
+  it("requires explicit confirmation before an admin can delete a Wiki page", async () => {
+    const route = await import("@/app/api/admin/wiki/[slug]/route");
+    const request = (confirmed: boolean) => new Request("http://localhost/api/admin/wiki/transactions", {
+      method: "DELETE", headers: { "Content-Type": "application/json", "x-real-ip": "203.0.113.11" },
+      body: JSON.stringify({ confirmed }),
+    });
+    expect((await route.DELETE(request(false), { params: Promise.resolve({ slug: "transactions" }) })).status).toBe(400);
+    expect(state.deleted).toBeUndefined();
+    state.role = undefined;
+    const anonymous = await route.DELETE(request(true), { params: Promise.resolve({ slug: "transactions" }) });
+    expect(anonymous.status).not.toBe(200);
+    state.role = "reader";
+    expect((await route.DELETE(request(true), { params: Promise.resolve({ slug: "transactions" }) })).status).not.toBe(200);
+    expect(vi.mocked((await import("@/lib/wiki/service")).deleteAdminWikiPage)).not.toHaveBeenCalled();
+    state.role = "admin";
+    const response = await route.DELETE(request(true), { params: Promise.resolve({ slug: "transactions" }) });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ deletedSlugs: ["transactions", "alias"] });
+    expect(state.deleted).toBe("transactions");
+    expect(state.metadata).toEqual({ ip: "203.0.113.11" });
   });
 });
 

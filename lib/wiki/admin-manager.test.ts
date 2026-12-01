@@ -28,4 +28,16 @@ describe("AdminWikiManager", () => {
     expect(markup).not.toContain("页面版本历史");
     expect(markup).not.toContain("AI 生成");
   });
+
+  it("offers deletion for both active and merged pages and identifies the redirect alias", () => {
+    const markup = renderToStaticMarkup(createElement(AdminWikiManager, {
+      initialPages: [
+        { id: "active-id", slug: "retained-topic", state: "active", current: { id: "published-id", title: "保留主题", status: "published" }, versions: [] },
+        { id: "merged-id", slug: "old-topic", state: "merged", redirectTo: "retained-topic", versions: [] },
+      ],
+      publishedArticles: [],
+    }));
+    expect(markup.match(/>删除<\/button>/g)).toHaveLength(2);
+    expect(markup).toContain("跳转至 retained-topic");
+  });
 });

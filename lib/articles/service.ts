@@ -78,5 +78,12 @@ export async function canReadArticleImage(storageKey: string, isAdmin: boolean):
 export async function adminChangeArticleVisibility(actor: Session, slug: string, action: "hide" | "delete" | "restore", meta?: RequestMeta) {
   requireAdmin(actor);
   await enforceAdminManageRateLimit(`article:${slug}`, meta?.ip ?? "unknown");
-  await setArticleVisibility(slug, action, actor.id);
+  try {
+    await setArticleVisibility(slug, action, actor.id);
+  } catch (error) {
+    if (error instanceof Error && (error.message.includes("仍被 Wiki 页面") || error.message.includes("请先下架文章"))) {
+      throw new AuthError("CONFLICT", error.message);
+    }
+    throw error;
+  }
 }

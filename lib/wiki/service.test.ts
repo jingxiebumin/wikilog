@@ -10,6 +10,7 @@ const repository = vi.hoisted(() => ({
   saveWikiPageDraft: vi.fn(),
   publishWikiPageVersion: vi.fn(),
   mergeWikiPages: vi.fn(),
+  softDeleteWikiPage: vi.fn(),
 }));
 
 const rateLimit = vi.hoisted(() => ({ enforce: vi.fn() }));
@@ -49,14 +50,17 @@ describe("Wiki service", () => {
     }, meta);
     await service.publishPageVersion(admin, "page-id", "version-id", meta);
     await service.mergePages(admin, "source-topic", "target-topic", meta);
+    await service.deletePage(admin, "source-topic", meta);
 
     expect(repository.listAdminWikiPages).toHaveBeenCalledOnce();
     expect(repository.saveWikiPageDraft).toHaveBeenCalledWith(expect.anything(), "admin-id");
     expect(repository.publishWikiPageVersion).toHaveBeenCalledWith("page-id", "version-id", "admin-id");
     expect(repository.mergeWikiPages).toHaveBeenCalledWith("source-topic", "target-topic", "admin-id");
+    expect(repository.softDeleteWikiPage).toHaveBeenCalledWith("source-topic", "admin-id");
     expect(rateLimit.enforce).toHaveBeenNthCalledWith(1, "wiki:database-transactions", "127.0.0.1");
     expect(rateLimit.enforce).toHaveBeenNthCalledWith(2, "wiki:page-id", "127.0.0.1");
     expect(rateLimit.enforce).toHaveBeenNthCalledWith(3, "wiki:target-topic", "127.0.0.1");
+    expect(rateLimit.enforce).toHaveBeenNthCalledWith(4, "wiki:source-topic", "127.0.0.1");
   });
 
   it.each([
@@ -73,6 +77,7 @@ describe("Wiki service", () => {
       slug: "database-transactions", title: "事务", body: "正文。",
       sourceArticleVersionIds: ["source-version"], relatedSlugs: [],
     })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(service.deletePage(session, "topic")).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(repository.listAdminWikiPages).not.toHaveBeenCalled();
     expect(repository.saveWikiPageDraft).not.toHaveBeenCalled();
   });

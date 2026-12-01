@@ -204,6 +204,7 @@ async function validateSources(client: PoolClient, articleVersionIds: string[]) 
       AND article.current_published_version_id = version.id
       AND article.del_flag = false AND article.archived_at IS NULL AND article.deleted_at IS NULL
     WHERE version.id = ANY($1::uuid[]) AND version.status = 'published' AND version.del_flag = false
+    ORDER BY article.id FOR SHARE OF article
   `, [distinctIds]);
   if (valid.rowCount !== distinctIds.length) throw new Error("来源文章版本当前不可用。");
   return distinctIds;
@@ -490,6 +491,10 @@ export async function publishWikiPageVersion(pageId: string, versionId: string, 
         WHERE id = $1 AND state = 'active' AND del_flag = false
       `, [sourcePageId, pageId, actorId]);
       if (source.rowCount !== 1) throw new Error("待合并 Wiki 页面已不可用。");
+      await client.query(`
+        UPDATE wiki_pages SET redirect_to_page_id = $2, updated_at = now(), updated_by = $3
+        WHERE state = 'merged' AND del_flag = false AND redirect_to_page_id = $1
+      `, [sourcePageId, pageId, actorId]);
       await repointPublishedRelations(client, sourcePageId, pageId, actorId);
       await client.query("DELETE FROM wiki_page_versions WHERE page_id = $1", [sourcePageId]);
     }
@@ -500,6 +505,52 @@ export async function publishWikiPageVersion(pageId: string, versionId: string, 
   } finally {
     client.release();
   }
+}
+
+export async function softDeleteWikiPage(slug: string, actorId: string) {
+  const client = await database().connect();
+  try {
+    await client.query("BEGIN");
+    const target = await client.query<{ id: string; slug: string; state: "active" | "merged"; redirect_to_page_id: string | null }>(`
+      SELECT id, slug, state, redirect_to_page_id FROM wiki_pages WHERE slug = $1 AND del_flag = false FOR UPDATE
+    `, [slug]);
+    if (!target.rows[0]) throw new Error("Wiki 页面不存在或已删除。");
+    if (target.rows[0].state === "merged") {
+      const terminal = await client.query<{ id: string }>(`
+        WITH RECURSIVE chain AS (
+          SELECT id, redirect_to_page_id, state FROM wiki_pages WHERE id = $1
+          UNION ALL
+          SELECT page.id, page.redirect_to_page_id, page.state FROM wiki_pages page
+          JOIN chain prior ON page.id = prior.redirect_to_page_id
+        ) SELECT id FROM chain WHERE state = 'active' AND id <> $1 LIMIT 1
+      `, [target.rows[0].id]);
+      if (terminal.rows[0]) await client.query(`
+        UPDATE wiki_pages SET redirect_to_page_id = $2, updated_at = now(), updated_by = $3
+        WHERE state = 'merged' AND del_flag = false AND redirect_to_page_id = $1
+      `, [target.rows[0].id, terminal.rows[0].id, actorId]);
+      await client.query(`UPDATE wiki_pages SET del_flag = true, deleted_at = now(), updated_at = now(), updated_by = $2 WHERE id = $1`, [target.rows[0].id, actorId]);
+      await client.query("COMMIT");
+      return { deletedSlugs: [target.rows[0].slug] };
+    }
+    const affected = await client.query<{ id: string; slug: string }>(`
+      WITH RECURSIVE aliases AS (
+        SELECT id, slug FROM wiki_pages WHERE redirect_to_page_id = $1 AND state = 'merged' AND del_flag = false
+        UNION
+        SELECT page.id, page.slug FROM wiki_pages page JOIN aliases alias ON page.redirect_to_page_id = alias.id
+        WHERE page.state = 'merged' AND page.del_flag = false
+      ) SELECT id, slug FROM aliases
+    `, [target.rows[0].id]);
+    const ids = [target.rows[0].id, ...affected.rows.map(({ id }) => id)];
+    await client.query(`
+      UPDATE wiki_pages SET del_flag = true, deleted_at = now(), updated_at = now(), updated_by = $2
+      WHERE id = ANY($1::uuid[]) AND del_flag = false
+    `, [ids, actorId]);
+    await client.query("COMMIT");
+    return { deletedSlugs: [target.rows[0].slug, ...affected.rows.map(({ slug: alias }) => alias)] };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally { client.release(); }
 }
 
 export async function mergeWikiPages(sourceSlug: string, targetSlug: string, actorId: string) {

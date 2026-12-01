@@ -5,7 +5,7 @@ const stylesheet = readFileSync(new URL("../app/globals.css", import.meta.url), 
 
 describe("account menu focus styles", () => {
   it("suppresses the global menu-item focus outline inside the account menu", () => {
-    const focusReset = /\.account-menu-popover\s+\[role=["']menuitem["']\]:focus\s*\{[^}]*outline:\s*none\s*;[^}]*box-shadow:\s*none\s*;/s;
+    const focusReset = new RegExp(String.raw`\.account-menu-popover\s+\[role=["']menuitem["']\]:focus\s*\{[\s\S]*?outline:\s*none\s*;[\s\S]*?box-shadow:\s*none\s*;`);
     expect(focusReset.test(stylesheet)).toBe(true);
   });
 });
