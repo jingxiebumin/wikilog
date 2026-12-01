@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { FilePlus, GitMerge } from "lucide-react";
+import { createPortal } from "react-dom";
+import { FilePlus, GitMerge, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { FORM_CONTROL_CLASS, FORM_LABEL_CLASS, FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
 import { TextActionButton } from "@/components/ui/TextActionButton";
@@ -30,7 +31,8 @@ type WikiPage = {
   versions: WikiVersion[];
 };
 
-type PublishedArticle = { id: string; slug: string; title: string; versionNumber: number };
+type Option = { slug: string; name: string };
+type PublishedArticle = { id: string; slug: string; title: string; versionNumber: number; category: string; tags: string[] };
 type Editor = { slug: string; title: string; body: string; sourceIds: string[]; relatedSlugs: string[] };
 
 const statusLabel = (status: WikiVersion["status"]) => status === "draft" ? "待发布草稿" : "当前公开内容";
@@ -46,19 +48,35 @@ async function requestJson(url: string, method: string, body?: unknown) {
   return payload;
 }
 
-export function AdminWikiManager({ initialPages, publishedArticles }: {
+export function AdminWikiManager({ initialPages, publishedArticles, categories, tags }: {
   initialPages: WikiPage[];
   publishedArticles: PublishedArticle[];
+  categories: Option[];
+  tags: Option[];
 }) {
   const [pages, setPages] = useState(initialPages);
   const [editor, setEditor] = useState<Editor>({ slug: "", title: "", body: "", sourceIds: [], relatedSlugs: [] });
   const [editingSlug, setEditingSlug] = useState<string>();
   const [editorOpen, setEditorOpen] = useState(false);
+  const [sourceSearch, setSourceSearch] = useState("");
+  const [sourceCategory, setSourceCategory] = useState("");
+  const [sourceTag, setSourceTag] = useState("");
   const [selectedPreview, setSelectedPreview] = useState<{ slug: string; version: WikiVersion }>();
   const [mergeOpen, setMergeOpen] = useState(false);
   const [merge, setMerge] = useState({ sourceSlug: "", targetSlug: "" });
   const [pendingDelete, setPendingDelete] = useState<{ page: WikiPage; aliases: WikiPage[] }>();
   const [busy, setBusy] = useState(false);
+
+  function resetSourceFilters() {
+    setSourceSearch("");
+    setSourceCategory("");
+    setSourceTag("");
+  }
+
+  function closeEditor() {
+    resetSourceFilters();
+    setEditorOpen(false);
+  }
 
   async function reloadPages() {
     const result = await requestJson("/api/admin/wiki", "GET") as { pages: WikiPage[] };
@@ -66,6 +84,7 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
   }
 
   function startNewPage() {
+    resetSourceFilters();
     setEditingSlug(undefined);
     setEditor({ slug: "", title: "", body: "", sourceIds: [], relatedSlugs: [] });
     setEditorOpen(true);
@@ -85,6 +104,7 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
         sourceIds: version?.sources.map(({ articleVersionId }) => articleVersionId) ?? [],
         relatedSlugs: version?.relatedSlugs ?? [],
       });
+      resetSourceFilters();
       setEditorOpen(true);
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : "无法读取 Wiki 页面。");
@@ -107,7 +127,7 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
       });
       await reloadPages();
       toast.success("草稿已保存，公开页面保持不变。");
-      setEditorOpen(false);
+      closeEditor();
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : "无法保存 Wiki 草稿。");
     } finally {
@@ -151,6 +171,7 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
           sourceIds: draft.sources.map(({ articleVersionId }) => articleVersionId),
           relatedSlugs: draft.relatedSlugs,
         });
+        resetSourceFilters();
         setMergeOpen(false);
         setEditorOpen(true);
       }
@@ -193,6 +214,12 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
   }
 
   const mergeablePages = pages.filter((page) => page.state === "active" && page.current?.status === "published");
+  const relatedPages = pages.filter((page) => page.state === "active" && page.slug !== editor.slug && page.current?.status === "published");
+  const filteredArticles = publishedArticles.filter((article) =>
+    article.title.toLocaleLowerCase().includes(sourceSearch.trim().toLocaleLowerCase())
+      && (!sourceCategory || article.category === sourceCategory)
+      && (!sourceTag || article.tags.includes(sourceTag)),
+  );
 
   return (
     <div className="admin-article-manager">
@@ -239,45 +266,107 @@ export function AdminWikiManager({ initialPages, publishedArticles }: {
         )}
       </section>
 
-      {editorOpen ? <dialog aria-label={editingSlug ? `编辑 Wiki 页面 ${editingSlug}` : "新建 Wiki 页面"} aria-modal="true" className="admin-reader-dialog" open>
-        <form onSubmit={saveDraft}>
-          <h2>{editingSlug ? `编辑 ${editingSlug}` : "新建 Wiki 页面"}</h2>
-          <p>保存后只更新待发布草稿；当前公开页面会保持不变。</p>
-          <label className="form-field"><span className={FORM_LABEL_CLASS}>页面地址</span><input className={FORM_CONTROL_CLASS} autoComplete="off" disabled={Boolean(editingSlug)} maxLength={120} onChange={(event) => setEditor({ ...editor, slug: event.target.value })} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="database-transactions" required value={editor.slug} /></label>
-          <label className="form-field"><span className={FORM_LABEL_CLASS}>页面标题</span><input className={FORM_CONTROL_CLASS} maxLength={160} onChange={(event) => setEditor({ ...editor, title: event.target.value })} required value={editor.title} /></label>
-          <label className="form-field"><span className={FORM_LABEL_CLASS}>正文</span><textarea className={`${TEXTAREA_CONTROL_CLASS} min-h-[180px] resize-y`} onChange={(event) => setEditor({ ...editor, body: event.target.value })} required rows={9} value={editor.body} /></label>
-          <fieldset className="admin-wiki-options"><legend>有效文章来源</legend>
-            {publishedArticles.length === 0 ? <p className="form-help">当前没有可引用的已发布文章。</p> : publishedArticles.map((article) => (
-              <label key={article.id}><input checked={editor.sourceIds.includes(article.id)} onChange={() => setEditor({ ...editor, sourceIds: toggleValue(editor.sourceIds, article.id) })} type="checkbox" />{article.title} · {article.slug}</label>
-            ))}
-          </fieldset>
-          <fieldset className="admin-wiki-options"><legend>相关 Wiki 页面</legend>
-            {pages.filter((page) => page.state === "active" && page.slug !== editor.slug && page.current?.status === "published").map((page) => (
-              <label key={page.slug}><input checked={editor.relatedSlugs.includes(page.slug)} onChange={() => setEditor({ ...editor, relatedSlugs: toggleValue(editor.relatedSlugs, page.slug) })} type="checkbox" />{page.current?.title} · {page.slug}</label>
-            ))}
-          </fieldset>
-          <div className="admin-article-actions">
-            <Button disabled={busy} type="submit" variant="primary">{busy ? "保存中…" : "保存待发布草稿"}</Button>
-            <Button disabled={busy} onClick={() => setEditorOpen(false)} type="button" variant="neutral">取消</Button>
-          </div>
-        </form>
-      </dialog> : null}
+      {editorOpen && typeof document !== "undefined" ? createPortal(<div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-zinc-950/35">
+        <section aria-label={editingSlug ? "编辑 Wiki 页面" : "创建 Wiki 页面"} aria-modal="true" className="relative w-full max-w-[660px] max-h-[82vh] flex flex-col bg-white/95 backdrop-blur-xl border border-zinc-200/80 rounded-2xl shadow-xl overflow-hidden" role="dialog">
+          <header className="px-6 py-4 border-b border-zinc-200/70 flex items-center justify-between shrink-0">
+            <h2 className="m-0 text-lg font-semibold text-zinc-900">{editingSlug ? "编辑 Wiki 页面" : "创建 Wiki 页面"}</h2>
+            <button aria-label="关闭" className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#1B4332]/20" disabled={busy} onClick={closeEditor} type="button"><X aria-hidden="true" className="w-4 h-4" /></button>
+          </header>
+          <form className="min-h-0 flex flex-1 flex-col" onSubmit={saveDraft}>
+            <div className="w-full max-w-full min-w-0 min-h-0 flex-1 overflow-y-auto overflow-x-hidden thin-scrollbar px-6 py-5 space-y-4">
+              <label><span className={FORM_LABEL_CLASS}>页面地址</span><input className={FORM_CONTROL_CLASS} autoComplete="off" disabled={Boolean(editingSlug)} maxLength={120} onChange={(event) => setEditor({ ...editor, slug: event.target.value })} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="database-transactions" required value={editor.slug} /></label>
+              <label><span className={FORM_LABEL_CLASS}>页面标题</span><input className={FORM_CONTROL_CLASS} maxLength={160} onChange={(event) => setEditor({ ...editor, title: event.target.value })} required value={editor.title} /></label>
+              <label><span className={FORM_LABEL_CLASS}>正文</span><textarea className={`${TEXTAREA_CONTROL_CLASS} min-h-[160px] resize-y`} onChange={(event) => setEditor({ ...editor, body: event.target.value })} required rows={7} value={editor.body} /></label>
+              <fieldset className="w-full max-w-full min-w-0 overflow-hidden space-y-1.5">
+                <legend className={FORM_LABEL_CLASS}>有效文章来源</legend>
+                <div className="w-full max-w-full min-w-0 overflow-hidden rounded-lg border border-zinc-300 bg-white/90">
+                  <div className="w-full p-2.5 border-b border-zinc-200/80 bg-zinc-50/60 flex items-center gap-2">
+                    <input aria-label="搜索文章来源标题" className="flex-1 min-w-0 h-8 rounded-md border border-zinc-300 bg-white px-2.5 text-xs placeholder:text-zinc-400 focus:border-[#1B4332] focus:outline-none" onChange={(event) => setSourceSearch(event.target.value)} placeholder="搜索文章标题..." type="search" value={sourceSearch} />
+                    <select aria-label="按分类筛选" className="shrink-0 max-w-[110px] h-8 truncate rounded-md border border-zinc-300 bg-white px-2 text-xs text-zinc-700 focus:border-[#1B4332] focus:outline-none" onChange={(event) => setSourceCategory(event.target.value)} value={sourceCategory}>
+                      <option value="">全部分类</option>
+                      {categories.map((category) => <option key={category.slug} value={category.slug}>{category.name}</option>)}
+                    </select>
+                    <select aria-label="按标签筛选" className="shrink-0 max-w-[110px] h-8 truncate rounded-md border border-zinc-300 bg-white px-2 text-xs text-zinc-700 focus:border-[#1B4332] focus:outline-none" onChange={(event) => setSourceTag(event.target.value)} value={sourceTag}>
+                      <option value="">全部标签</option>
+                      {tags.map((tag) => <option key={tag.slug} value={tag.slug}>{tag.name}</option>)}
+                    </select>
+                    <span className="ml-auto whitespace-nowrap text-xs text-zinc-500">已选 {editor.sourceIds.length} 篇</span>
+                  </div>
+                  {publishedArticles.length === 0 ? <p className="px-3 py-3 text-xs text-zinc-500">当前没有可引用的已发布文章。</p> : (
+                    <div className="w-full max-h-36 overflow-y-auto overflow-x-hidden thin-scrollbar divide-y divide-zinc-100">
+                      {filteredArticles.length ? filteredArticles.map((article) => (
+                        <label className="w-full min-w-0 flex items-center gap-2.5 px-3 py-2 text-sm hover:bg-emerald-950/[0.03] cursor-pointer select-none" key={article.id}>
+                          <input checked={editor.sourceIds.includes(article.id)} className="!w-4 !h-4 shrink-0 accent-[#1B4332]" onChange={() => setEditor({ ...editor, sourceIds: toggleValue(editor.sourceIds, article.id) })} type="checkbox" />
+                          <span className="flex-1 min-w-0 truncate text-zinc-800" title={article.title}>{article.title}</span>
+                          <span className="shrink-0 text-[11px] px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-500">{categories.find(({ slug }) => slug === article.category)?.name ?? article.category}</span>
+                        </label>
+                      )) : <p className="px-3 py-3 text-xs text-zinc-500">没有匹配的文章。</p>}
+                    </div>
+                  )}
+                </div>
+              </fieldset>
+              <div className="space-y-1.5">
+                <label className={FORM_LABEL_CLASS} htmlFor="related-wiki-page">相关 Wiki 页面</label>
+                {editor.relatedSlugs.length ? <div className="mb-2 flex flex-wrap gap-1.5">
+                  {editor.relatedSlugs.map((slug) => {
+                    const page = relatedPages.find((item) => item.slug === slug);
+                    return <span className="inline-flex items-center gap-1.5 bg-emerald-900/10 text-[#1B4332] text-xs px-2 py-0.5 rounded-md" key={slug}>{page?.current?.title ?? slug}<button aria-label={`移除相关页面 ${page?.current?.title ?? slug}`} className="rounded hover:bg-emerald-900/10" disabled={busy} onClick={() => setEditor({ ...editor, relatedSlugs: editor.relatedSlugs.filter((item) => item !== slug) })} type="button"><X aria-hidden="true" className="w-3 h-3" /></button></span>;
+                  })}
+                </div> : null}
+                <select className={`${FORM_SELECT_CLASS} w-full`} id="related-wiki-page" onChange={(event) => {
+                  if (event.target.value) setEditor({ ...editor, relatedSlugs: [...editor.relatedSlugs, event.target.value] });
+                  event.target.value = "";
+                }} value="">
+                  <option value="">{relatedPages.some((page) => !editor.relatedSlugs.includes(page.slug)) ? "选择要关联的 Wiki 页面" : "没有更多可关联页面"}</option>
+                  {relatedPages.filter((page) => !editor.relatedSlugs.includes(page.slug)).map((page) => <option key={page.slug} value={page.slug}>{page.current?.title} · {page.slug}</option>)}
+                </select>
+              </div>
+            </div>
+            <footer className="px-6 py-3.5 border-t border-zinc-200/70 bg-zinc-50/70 flex items-center justify-end gap-3 shrink-0">
+              <Button className="h-9" disabled={busy} type="submit" variant="primary">{busy ? "保存中…" : "保存待发布草稿"}</Button>
+              <Button className="h-9" disabled={busy} onClick={closeEditor} type="button" variant="neutral">取消</Button>
+            </footer>
+          </form>
+        </section>
+      </div>, document.body) : null}
 
-      {selectedPreview ? <dialog aria-label={`${selectedPreview.slug} Wiki 详情预览`} aria-modal="true" className="admin-reader-dialog" open>
-        <div>
-          <div className="admin-article-meta"><span>{selectedPreview.slug} · {statusLabel(selectedPreview.version.status)}</span><Button onClick={() => setSelectedPreview(undefined)} size="sm" type="button" variant="neutral">关闭</Button></div>
-          <h2>{selectedPreview.version.title}</h2>
-          <p>{selectedPreview.version.body}</p>
-          <h3>文章来源</h3>
-          <p>{selectedPreview.version.sources.map((source) => `${source.articleTitle} · ${source.articleSlug}`).join("、") || "无"}</p>
-          <h3>相关页面</h3>
-          <p>{selectedPreview.version.relatedSlugs.length ? selectedPreview.version.relatedSlugs.join("、") : "无"}</p>
-          {selectedPreview.version.status === "draft" ? <Button disabled={busy} onClick={() => {
-            const page = pages.find((item) => item.slug === selectedPreview.slug);
-            if (page) void publish(page, selectedPreview.version);
-          }} type="button" variant="primary">确认发布</Button> : null}
-        </div>
-      </dialog> : null}
+      {selectedPreview && typeof document !== "undefined" ? createPortal(<div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-zinc-950/35">
+        <section aria-label={`${selectedPreview.slug} Wiki 详情预览`} aria-modal="true" className="relative w-full max-w-[660px] max-h-[82vh] flex flex-col bg-white border border-zinc-200 rounded-2xl shadow-xl overflow-hidden" role="dialog">
+          <header className="px-6 py-4 border-b border-zinc-200 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="font-mono text-xs px-2 py-0.5 rounded-md bg-emerald-900/10 text-[#1B4332]">{selectedPreview.slug}</span>
+              <span className="text-xs text-zinc-500">{statusLabel(selectedPreview.version.status)}</span>
+            </div>
+            <button aria-label="关闭" className="w-8 h-8 rounded-lg border border-zinc-200 bg-white text-zinc-500 hover:text-gray-900 hover:border-zinc-300 flex items-center justify-center transition-colors cursor-pointer shrink-0" onClick={() => setSelectedPreview(undefined)} type="button"><X aria-hidden="true" className="w-4 h-4" /></button>
+          </header>
+          <div className="flex-1 overflow-y-auto overflow-x-hidden thin-scrollbar px-6 py-5 space-y-6">
+            <section>
+              <h2 className="text-xl font-bold text-gray-900 mb-3">{selectedPreview.version.title}</h2>
+              <div className="text-sm leading-relaxed text-zinc-700 space-y-3">
+                {selectedPreview.version.body.split(/\n\s*\n/).map((paragraph, index) => <p className="whitespace-pre-wrap" key={`${index}-${paragraph.slice(0, 20)}`}>{paragraph}</p>)}
+              </div>
+            </section>
+            <section>
+              <h3 className="text-xs font-semibold text-zinc-500 mb-2.5">文章来源</h3>
+              <div className="rounded-xl bg-emerald-950/[0.03] border border-emerald-900/10 divide-y divide-emerald-900/10">
+                {selectedPreview.version.sources.length ? selectedPreview.version.sources.map((source) => <div className="px-3.5 py-2.5 text-sm text-zinc-800" key={source.articleVersionId}>{source.articleTitle}</div>) : <div className="px-3.5 py-2.5 text-sm text-zinc-500">无</div>}
+              </div>
+            </section>
+            <section>
+              <h3 className="text-xs font-semibold text-zinc-500 mb-2.5">相关页面</h3>
+              {selectedPreview.version.relatedSlugs.length ? <div className="flex flex-wrap gap-2">
+                {selectedPreview.version.relatedSlugs.map((slug) => <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-mono bg-emerald-900/10 text-[#1B4332]" key={slug}>{slug}</span>)}
+              </div> : <p className="text-sm text-zinc-500">无</p>}
+            </section>
+            {selectedPreview.version.status === "draft" ? <div className="flex justify-end">
+              <Button disabled={busy} onClick={() => {
+                const page = pages.find((item) => item.slug === selectedPreview.slug);
+                if (page) void publish(page, selectedPreview.version);
+              }} type="button" variant="primary">确认发布</Button>
+            </div> : null}
+          </div>
+        </section>
+      </div>, document.body) : null}
 
       {mergeOpen ? <dialog aria-label="合并 Wiki 页面" aria-modal="true" className="admin-reader-dialog" open>
         <form onSubmit={mergePages}>

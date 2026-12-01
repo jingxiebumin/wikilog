@@ -6,6 +6,7 @@ import { AdminWikiManager } from "@/components/admin-wiki-manager";
 describe("AdminWikiManager", () => {
   it("shows the current publication state, draft preview, and merge controls without history or AI generation", () => {
     const markup = renderToStaticMarkup(createElement(AdminWikiManager, {
+      categories: [],
       initialPages: [{
         id: "page-id",
         slug: "database-transactions",
@@ -18,7 +19,8 @@ describe("AdminWikiManager", () => {
           relatedSlugs: [],
         }],
       }],
-      publishedArticles: [{ id: "source-id", slug: "transactions", title: "事务处理", versionNumber: 1 }],
+      publishedArticles: [{ id: "source-id", slug: "transactions", title: "事务处理", versionNumber: 1, category: "engineering", tags: ["database"] }],
+      tags: [],
     }));
 
     expect(markup).toContain("创建 Wiki 页面");
@@ -31,11 +33,13 @@ describe("AdminWikiManager", () => {
 
   it("offers deletion for both active and merged pages and identifies the redirect alias", () => {
     const markup = renderToStaticMarkup(createElement(AdminWikiManager, {
+      categories: [],
       initialPages: [
         { id: "active-id", slug: "retained-topic", state: "active", current: { id: "published-id", title: "保留主题", status: "published" }, versions: [] },
         { id: "merged-id", slug: "old-topic", state: "merged", redirectTo: "retained-topic", versions: [] },
       ],
       publishedArticles: [],
+      tags: [],
     }));
     expect(markup.match(/>删除<\/button>/g)).toHaveLength(2);
     expect(markup).toContain("跳转至 retained-topic");

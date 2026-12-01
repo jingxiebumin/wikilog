@@ -3,7 +3,7 @@ import { AdminWikiManager } from "@/components/admin-wiki-manager";
 import { AdminLayout } from "@/components/admin/AdminLayout";
 import { AuthError } from "@/lib/auth/errors";
 import { requireSession } from "@/lib/auth/service";
-import { adminArticleList } from "@/lib/articles/service";
+import { adminArticleFormOptions, adminArticleList } from "@/lib/articles/service";
 import { listAdminWikiPages } from "@/lib/wiki/service";
 
 export const dynamic = "force-dynamic";
@@ -17,14 +17,16 @@ export default async function AdminWikiPage() {
     redirect("/login");
   }
 
-  const [pages, articles] = await Promise.all([listAdminWikiPages(session), adminArticleList(session)]);
+  const [pages, articles, articleOptions] = await Promise.all([
+    listAdminWikiPages(session), adminArticleList(session), adminArticleFormOptions(session),
+  ]);
   const publishedArticles = articles
     .filter((article) => article.status === "published" && article.current && article.visibility === "visible")
-    .map((article) => ({ id: article.id, slug: article.slug, title: article.title, versionNumber: article.versionNumber }));
+    .map((article) => ({ id: article.id, slug: article.slug, title: article.title, versionNumber: article.versionNumber, category: article.category, tags: article.tags }));
 
   return (
     <AdminLayout active="/admin/wiki" description="维护主题页面、文章来源和已审核关系。" title="Wiki 管理">
-      <AdminWikiManager initialPages={pages} publishedArticles={publishedArticles} />
+      <AdminWikiManager categories={articleOptions.categories} initialPages={pages} publishedArticles={publishedArticles} tags={articleOptions.tags} />
     </AdminLayout>
   );
 }
