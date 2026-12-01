@@ -57,6 +57,14 @@
 - AI 生成未来是否提供设置开关、如何由管理员启用、启用后是否只生成待审核草稿，均为待讨论事项。启用路径确认前不得实现可触发供应商调用的入口。
 - 未来若重新讨论管理员问答或模型调用，仍需确认功能启用决策并通过 DeepSeek API 专属数据处理政策核验；既有问答细节不代表当前已启用。
 
+管理员问答基础实现已经存在，但当前默认关闭。问答页面只接受问题输入，不提供手动选择 Wiki；服务端自动检索已发布且有有效文章来源的 Wiki，命中时用 Wiki 做主题定位并读取其关联的当前已发布文章片段，文章原文是事实依据；未命中时直接检索少量当前已发布文章片段。没有 Wiki 的文章仍可参与问答，Wiki 不是每篇文章的必需包装。不得把全部文章或全部 Wiki 发送给模型，证据不足时拒答；引用必须指向具体当前已发布文章版本，模型不能生成任意 URL。
+
+仅 active admin 可使用问答，匿名和 reader 均拒绝。问题最多 2,000 字符，回答目标约 800 个中文字，每日成功回答默认 5 次并按 `Asia/Shanghai` 计日，拒答/证据不足/供应商错误/超时不计次，60 秒超时且不自动重试，记录模型和输入/输出 token。首版只接入 DeepSeek，使用 PostgreSQL 搜索，不引入向量数据库，`llm_wiki` 不作为运行依赖。负责人接受在当前 DeepSeek 官方数据政策核验完成后发送问题、相关 Wiki 和已发布文章片段；正式启用前必须留存政策核验依据。
+
+管理员通过“管理员设置 -> 系统设置 -> AI 问答设置”调整业务参数，无需修改代码：启用开关；每日成功回答次数上限（默认 5）；问题最大字符数（默认 2,000）；回答最大字符数（默认约 800）；超时（默认 60 秒）；Wiki 最大检索页数（默认 3）；文章兜底最大来源数（默认 5）；每个 Wiki 页面最大送模字符数（默认 4,000）；每篇文章片段最大送模字符数（默认 1,600）；当前默认模型。配置保存在服务端数据库并由服务端校验安全默认值和合理上下限；API Key 仍只存服务器环境变量或部署密钥，模型只能从服务端 allowlist 选择。页面显示 API Key 是否配置、allowlist 是否有效、政策是否核验和数据库是否可用；条件不满足时显示关闭原因且不调用 DeepSeek。
+
+建议新增服务端数据库单例实体 `ai_qa_settings`，字段为 `enabled`、`daily_success_limit`、`question_max_chars`、`answer_max_chars`、`request_timeout_seconds`、`wiki_max_pages`、`article_fallback_max_sources`、`wiki_page_max_chars`、`article_excerpt_max_chars`、`default_model_id`、`updated_at` 和 `updated_by`。服务端校验类型、默认值、合理上下限、模型 allowlist 和 active admin 权限；不保存 API Key，也不接受页面输入 API Key 或任意模型名。配置修改后无需重新发布代码。
+
 ### Wiki 页面、知识图谱与 AI
 
 - 管理员在 `/admin/wiki` 手工维护 Wiki 页面。知识图谱只展示已发布页面及管理员维护的页面关系；访客点击节点进入页面详情。
@@ -67,6 +75,8 @@
 - 页面合并先汇总并去重来源文章和页面关系，由管理员整理最终正文并检查草稿；发布后旧地址跳转到保留页面，旧节点及其入边改接到保留页面。
 - 当前 AI 功能保持关闭，手工维护 Wiki 是本期能力。AI 生成如何启用及启用后的审核路径仍待讨论；不得自动调用模型或自动生成候选。
 - 管理员问答和其他系统 AI 调用在启用决策及数据政策核验完成前保持关闭。
+
+当前真实数据约为 10 篇文章和 9 篇 Wiki 页面。Wiki 数量与文章数量不要求一一对应，单个 Wiki 关联 1 到 2 篇文章、文章没有对应 Wiki 都是允许的持续人工维护状态；不把主题覆盖率或内容质量设为一次性技术门槛。负责人已验收 Wiki 删除、合并、多级重定向、删除合并目标隐藏别名及文章引用保护。
 
 ## 发布门槛
 
@@ -88,9 +98,9 @@
 | 5 | [05-article-admin.md](./issues/05-article-admin.md) | 富文本文章管理、预览及上下架/删除 | 01、04 |
 | 6 | [06-favorites.md](./issues/06-favorites.md) | 收藏和读者数据删除 | 04、05 |
 | 7 | [11-admin-workspace.md](./issues/11-admin-workspace.md) | 后台公共布局、个人中心和读者账号管理 | 04、05 |
-| 8 | [10-llm-wiki-adoption.md](./issues/10-llm-wiki-adoption.md) | 面向读者的主题 Wiki、后台管理、删除和知识图谱（`ready-for-agent`） | 01、02、04、05、11 |
-| 9 | [07-article-qa.md](./issues/07-article-qa.md) | Wiki 优先、少量原文检索兜底的管理员问答、引用、成功回答配额和 token 用量（`ready-for-agent`） | 01、02、04、05、10 |
+| 8 | [10-llm-wiki-adoption.md](./issues/10-llm-wiki-adoption.md) | 面向读者的主题 Wiki、后台管理、删除和知识图谱（`ready-for-human`，手工能力已验收） | 01、02、04、05、11 |
+| 9 | [07-article-qa.md](./issues/07-article-qa.md) | Wiki 优先、少量原文检索兜底的管理员问答、引用、成功回答配额和 token 用量（`ready-for-human`，基础实现待真实验收） | 01、02、04、05、10 |
 | 10 | [08-launch-hardening.md](./issues/08-launch-hardening.md) | 权限、安全、观测和分阶段发布验收 | 匿名验收依赖 01、02；账号/收藏依赖 04、06；管理员管理依赖 05、11；问答和 Wiki 依赖 07、10；03 已关闭 |
 | 11 | [09-llm-wiki-evaluation.md](./issues/09-llm-wiki-evaluation.md) | 已取消的原文问答与 Wiki 比较评估（`wontfix`，不阻塞实施） | 无 |
 
-Issue 01 是目标环境验证任务，不阻塞 Issue 02 的本地开发。公网匿名访问、账号/收藏、管理员管理操作、问答和 Wiki 按 Issue 08 分能力验收。账号/收藏依赖 04、06；管理员工作台依赖 04、05、11；系统 AI（包括问答和 AI Wiki 生成）保持关闭，须确认启用流程并通过 DeepSeek API 专属数据政策核验后才能开放；手工 Wiki 与公开知识图谱不依赖 AI，依赖 Issue 10，并由管理员编辑和发布页面及关系。Issue 03 已因不接入邮件服务而关闭；Issue 04 不依赖邮件供应商。Issue 09 保持 `wontfix` 且不阻塞实施，Issue 10 为 `ready-for-agent`。
+Issue 01 是目标环境验证任务，不阻塞 Issue 02 的本地开发。公网匿名访问、账号/收藏、管理员管理操作、问答和 Wiki 按 Issue 08 分能力验收。账号/收藏依赖 04、06；管理员工作台依赖 04、05、11；系统 AI（包括问答和 AI Wiki 生成）保持关闭，须确认启用流程并通过 DeepSeek API 专属数据政策核验后才能开放；手工 Wiki 与公开知识图谱不依赖 AI，依赖 Issue 10，并由管理员编辑和发布页面及关系。Issue 03 已因不接入邮件服务而关闭；Issue 04 不依赖邮件供应商。Issue 09 保持 `wontfix` 且不阻塞实施，Issue 10 的手工能力已验收，Issue 07 的基础实现待真实验收。
