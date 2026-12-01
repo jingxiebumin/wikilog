@@ -76,7 +76,7 @@
 | `components/article-body.tsx`、`lib/content.ts` | 定义和安全渲染允许的结构化正文节点；保留 fixture 与搜索行为用于本地预览和回归 |
 | `lib/db.ts`、`lib/content-repository.ts`、`lib/public-content.ts` | 保持服务端 PostgreSQL 连接池和公开查询边界；读取当前上架文章正文及引用所需字段 |
 | `db/migrations/0003_*.sql` 及后续迁移 | 为文章正文、读者令牌/会话、收藏和问答等增加兼容迁移；每个变更独立迁移并可重复通过迁移器应用 |
-| `scripts/migrate.ts`、`scripts/seed.ts` | 纳入新迁移及仅供本地使用的示例；种子不得重置或覆盖线上内容，也不得创建可用生产管理员/真实用户 |
+| `scripts/migrate.ts`、`scripts/cleanup-soft-deleted.ts`、`db/cleanup-soft-deleted-content.sql` | 数据库初始化只应用迁移，不自动写入示例分类、标签或文章；软删除内容由管理员显式运行清理命令 |
 | `lib/auth/**`（新） | 密码哈希、会话、注册/登录、个人资料与头像授权、管理员初始密码/重置、读者软删除/恢复及权限校验 |
 | `lib/storage/**`（新） | 服务端存储适配与失败映射；头像适配已购华为云服务器私有持久目录，文章图片继续依 Issue 01/05 确认 |
 | `lib/articles/**` | 富文本正文校验与安全渲染、文章配置、图片存储、新标签页预览、上下架/删除和管理员写权限；依 Issue 05 迁移既有版本结构 |

@@ -16,8 +16,8 @@
     "db:start": "docker compose up -d --wait postgres",
     "db:stop": "docker compose stop postgres",
     "db:migrate": "tsx scripts/migrate.ts",
-    "db:seed": "tsx scripts/seed.ts",
-    "db:setup": "npm run db:start && npm run db:migrate && npm run db:seed",
+    "db:cleanup": "tsx scripts/cleanup-soft-deleted.ts",
+    "db:setup": "npm run db:start && npm run db:migrate",
     "admin:init": "tsx scripts/init-admin.ts"
   },
   "dependencies": {
