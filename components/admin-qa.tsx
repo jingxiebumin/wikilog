@@ -144,7 +144,7 @@ function QaMessageView({ message }: { message: QaMessage }) {
         ? <p className="qa-answer">{message.answer}</p>
         : <p aria-live="polite" className={`qa-answer ${pending ? "" : "qa-answer-error"}`}>{statusText}</p>}
       {message.citations.map((citation) => (
-        <blockquote className="qa-citation" key={`${message.id}:${citation.articleVersionId}`}>
+        <blockquote className="qa-citation" key={citation.id}>
           <a href={citation.url}>{citation.title}</a><p>{citation.quote}</p>
         </blockquote>
       ))}

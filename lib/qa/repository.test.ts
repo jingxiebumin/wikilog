@@ -150,6 +150,29 @@ describe("Q&A repository", () => {
     expect(Number(citations.rows[0].count)).toBe(0);
   });
 
+  it("returns unique IDs for multiple citations from the same article version", async () => {
+    const sessionId = await createSession();
+    const question = await qaRepository.beginQuestion({ adminId, sessionId, question: "question", day: "2026-11-15" });
+    await qaRepository.settleQuestion({
+      adminId,
+      messageId: question.messageId,
+      status: "succeeded",
+      answer: "answer",
+      citations: [
+        { articleVersionId, slug: "article", title: "Article", url: "/articles/article", quote: "数据库事务保证状态变更的一致性。" },
+        { articleVersionId, slug: "article", title: "Article", url: "/articles/article", quote: "事务保证状态一致。" },
+      ],
+    });
+
+    const citations = (await qaRepository.getSession(adminId, sessionId))?.messages[0].citations;
+    const citationIds = citations?.map((citation) => "id" in citation ? citation.id : undefined);
+
+    expect(citations).toHaveLength(2);
+    expect(citations?.every((citation) => citation.articleVersionId === articleVersionId)).toBe(true);
+    expect(citationIds?.every((id) => typeof id === "string")).toBe(true);
+    expect(new Set(citationIds).size).toBe(2);
+  });
+
   it("returns messages in server-assigned submission order rather than timestamp order", async () => {
     const sessionId = await createSession();
     const first = await qaRepository.beginQuestion({ adminId, sessionId, question: "first", day: "2026-11-15" });

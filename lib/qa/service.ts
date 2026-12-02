@@ -6,6 +6,7 @@ import { logQaDiagnostic } from "./diagnostics";
 import { QA_SETTINGS_DEFAULTS, type QaBusinessSettings } from "./settings";
 
 export type QaCitation = {
+  id: string;
   articleVersionId: string;
   slug: string;
   title: string;
@@ -13,7 +14,7 @@ export type QaCitation = {
   quote: string;
 };
 
-export type QaSource = Omit<QaCitation, "quote"> & { contentText: string };
+export type QaSource = Omit<QaCitation, "id" | "quote"> & { contentText: string };
 
 export type QaWikiPage = {
   slug: string;
@@ -59,7 +60,7 @@ export type QaRepository = {
     inputTokens?: number;
     outputTokens?: number;
     quotaDay?: string;
-    citations?: QaCitation[];
+    citations?: Array<Omit<QaCitation, "id">>;
     dailySuccessLimit?: number;
   }): Promise<boolean>;
 };

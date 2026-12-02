@@ -102,7 +102,7 @@ async function expireStaleQuestionsForAdmin(adminId: string): Promise<void> {
 
 async function citationsForMessage(messageId: string): Promise<QaCitation[]> {
   const result = await database().query<QueryResultRow & QaCitation>(`
-    SELECT article_version_id AS "articleVersionId", slug, title, url, quote
+    SELECT id, article_version_id AS "articleVersionId", slug, title, url, quote
     FROM qa_citations WHERE message_id = $1 AND del_flag = false ORDER BY created_at, id
   `, [messageId]);
   return result.rows;
