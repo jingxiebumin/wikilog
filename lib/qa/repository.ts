@@ -41,8 +41,8 @@ function searchTerms(query: string): string[] {
 
 function sourceSearchQuery(onlyIds: boolean, maxCharacters: number) {
   return `
-    SELECT v.id AS "articleVersionId", a.slug, v.title,
-      '/articles/' || a.slug AS url,
+    SELECT v.id AS "articleVersionId", a.public_id AS slug, v.title,
+      '/articles/' || a.public_id AS url,
       substring(v.content_text FROM greatest(position(lower(matched_source.term) IN lower(v.content_text)) - 400, 1) FOR ${Math.max(1, Math.min(Math.floor(maxCharacters), 10000))}) AS "contentText"
     FROM articles a
     JOIN article_versions v ON v.id = a.current_published_version_id AND v.article_id = a.id
@@ -75,12 +75,12 @@ async function findRelevantPublishedSources(query: string, limit: number, articl
 
 async function expireStaleQuestions(client: PoolClient, adminId: string): Promise<void> {
   await client.query(`
-    UPDATE qa_messages SET status = 'timed_out', updated_at = now(), updated_by = $1
+    UPDATE qa_messages SET status = 'timed_out', updated_at = now()
     WHERE admin_id = $1 AND status = 'processing'
       AND updated_at < now() - interval '180 seconds' AND del_flag = false
   `, [adminId]);
   await client.query(`
-    UPDATE qa_messages SET status = 'timed_out', updated_at = now(), updated_by = $1
+    UPDATE qa_messages SET status = 'timed_out', updated_at = now()
     WHERE admin_id = $1 AND status = 'queued'
       AND created_at < now() - interval '90 seconds' AND del_flag = false
   `, [adminId]);
@@ -184,8 +184,8 @@ export const qaRepository: QaRepository = {
       await client.query("BEGIN");
       if (!activeSessionId) {
         const created = await client.query<{ id: string }>(`
-          INSERT INTO qa_sessions (admin_id, created_by, updated_by)
-          SELECT id, id, id FROM users
+          INSERT INTO qa_sessions (admin_id)
+          SELECT id FROM users
           WHERE id = $1 AND role = 'admin' AND status = 'active' AND del_flag = false
           RETURNING id
         `, [adminId]);
@@ -200,8 +200,8 @@ export const qaRepository: QaRepository = {
       if (!session.rows[0]) throw new Error("Q&A session is not available.");
       submissionSequence = Number(session.rows[0].submission_sequence);
       const message = await client.query<{ id: string }>(`
-        INSERT INTO qa_messages (session_id, admin_id, quota_day, submission_sequence, question, status, created_by, updated_by)
-        VALUES ($1, $2, $3, $4, $5, 'queued', $2, $2) RETURNING id
+        INSERT INTO qa_messages (session_id, admin_id, quota_day, submission_sequence, question, status)
+        VALUES ($1, $2, $3, $4, $5, 'queued') RETURNING id
       `, [activeSessionId, adminId, day, submissionSequence, question]);
       queuedMessageId = message.rows[0].id;
       await client.query("COMMIT");
@@ -217,9 +217,9 @@ export const qaRepository: QaRepository = {
       await quotaClient.query("BEGIN");
       await expireStaleQuestions(quotaClient, adminId);
       const activated = await quotaClient.query(`
-        UPDATE qa_messages SET status = 'processing', updated_at = now(), updated_by = $2
+        UPDATE qa_messages SET status = 'processing', updated_at = now()
         WHERE id = $1 AND status = 'queued'
-      `, [queuedMessageId, adminId]);
+      `, [queuedMessageId]);
       if (activated.rowCount !== 1) throw new Error("Q&A queue entry is no longer available.");
       await quotaClient.query("COMMIT");
       return {
@@ -270,16 +270,15 @@ export const qaRepository: QaRepository = {
       if (status === "succeeded") {
         const quotaDay = input.quotaDay ?? row.quota_day;
         await client.query(`
-          INSERT INTO qa_daily_quotas (admin_id, quota_day, created_by, updated_by)
-          VALUES ($1, $2, $1, $1)
+          INSERT INTO qa_daily_quotas (admin_id, quota_day)
+          VALUES ($1, $2)
           ON CONFLICT (admin_id, quota_day) DO NOTHING
         `, [input.adminId, quotaDay]);
         const counted = await client.query(`
-          UPDATE qa_daily_quotas SET successful_count = successful_count + 1,
-            updated_at = now(), updated_by = $3
-            WHERE admin_id = $1 AND quota_day = $2 AND successful_count < $4
+          UPDATE qa_daily_quotas SET successful_count = successful_count + 1
+            WHERE admin_id = $1 AND quota_day = $2 AND successful_count < $3
           RETURNING successful_count
-        `, [input.adminId, quotaDay, input.adminId, Math.max(1, input.dailySuccessLimit ?? 5)]);
+        `, [input.adminId, quotaDay, Math.max(1, input.dailySuccessLimit ?? 5)]);
         successCounted = counted.rowCount === 1;
         if (!successCounted) {
           status = "refused";
@@ -288,21 +287,21 @@ export const qaRepository: QaRepository = {
       }
       await client.query(`
         UPDATE qa_messages SET status = $3, answer = $4, model_id = $5,
-          input_tokens = $6, output_tokens = $7, updated_at = now(), updated_by = $8
+          input_tokens = $6, output_tokens = $7, updated_at = now()
         WHERE id = $1 AND admin_id = $2 AND status = 'processing'
       `, [input.messageId, input.adminId, status, answer, input.modelId ?? null,
-        input.inputTokens ?? null, input.outputTokens ?? null, input.adminId]);
+        input.inputTokens ?? null, input.outputTokens ?? null]);
       for (const citation of status === "succeeded" ? input.citations ?? [] : []) {
         await client.query(`
-          INSERT INTO qa_citations (message_id, article_version_id, slug, title, url, quote, created_by, updated_by)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
-        `, [input.messageId, citation.articleVersionId, citation.slug, citation.title, citation.url, citation.quote, input.adminId]);
+          INSERT INTO qa_citations (message_id, article_version_id, slug, title, url, quote)
+          VALUES ($1, $2, $3, $4, $5, $6)
+        `, [input.messageId, citation.articleVersionId, citation.slug, citation.title, citation.url, citation.quote]);
       }
       await client.query(`
-        UPDATE qa_sessions SET updated_at = now(), updated_by = $3,
+        UPDATE qa_sessions SET updated_at = now(),
           title = CASE WHEN title = '新问答' THEN left($2, 80) ELSE title END
         WHERE id = $1
-      `, [row.session_id, row.question, input.adminId]);
+      `, [row.session_id, row.question]);
       await client.query("COMMIT");
       return successCounted;
     } catch (error) {

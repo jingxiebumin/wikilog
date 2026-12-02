@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,8 +38,8 @@ describe("Q&A repository", () => {
 
   async function createSession(): Promise<string> {
     const result = await database.query<{ id: string }>(`
-      INSERT INTO qa_sessions (admin_id, created_by, updated_by)
-      VALUES ($1, $1, $1) RETURNING id
+      INSERT INTO qa_sessions (admin_id)
+      VALUES ($1) RETURNING id
     `, [adminId]);
     return result.rows[0].id;
   }
@@ -48,13 +48,22 @@ describe("Q&A repository", () => {
     database = new PGlite();
     state.database = database;
     state.connectLock = Promise.resolve();
-    for (const file of [
-      "0001_initial.sql", "0002_audit_fields.sql", "0003_reader_accounts.sql",
-      "0004_article_sources.sql", "0005_favorites.sql", "0006_reader_status_audit.sql",
-      "0007_reader_profile_audit.sql", "0008_personal_center.sql", "0009_article_images.sql", "0010_qa.sql",
-    ]) {
+    const migrationFiles = (await readdir(path.join(process.cwd(), "db/migrations")))
+      .filter((file) => /^\d+_.*\.sql$/.test(file))
+      .sort();
+    for (const file of migrationFiles) {
       await database.exec(await readFile(path.join(process.cwd(), "db/migrations", file), "utf8"));
     }
+    // Mirror the current database's Q&A table shape. Earlier Q&A migrations include
+    // generic actor/timestamp fields that are no longer present in the live tables.
+    await database.exec(`
+      ALTER TABLE qa_sessions DROP COLUMN created_by, DROP COLUMN updated_by;
+      ALTER TABLE qa_daily_quotas
+        ADD COLUMN reserved_count integer NOT NULL DEFAULT 0 CHECK (reserved_count BETWEEN 0 AND 5),
+        DROP COLUMN created_at, DROP COLUMN created_by, DROP COLUMN updated_at, DROP COLUMN updated_by, DROP COLUMN del_flag;
+      ALTER TABLE qa_messages DROP COLUMN created_by, DROP COLUMN updated_by;
+      ALTER TABLE qa_citations DROP COLUMN created_by, DROP COLUMN updated_by, DROP COLUMN updated_at;
+    `);
     const admin = await database.query<{ id: string }>(`
       INSERT INTO users (email, display_name, password_hash, role, status)
       VALUES ('admin@example.test', 'Admin', 'hash', 'admin', 'active') RETURNING id
@@ -130,6 +139,9 @@ describe("Q&A repository", () => {
       outputTokens: 3,
       citations: [{ articleVersionId, slug: "article", title: "Article", url: "/articles/article", quote: "数据库事务保证状态变更的一致性。" }],
     });
+    await expect(qaRepository.getSession(adminId, sessionId)).resolves.toMatchObject({
+      messages: [{ status: "succeeded", citations: [{ articleVersionId, quote: "数据库事务保证状态变更的一致性。" }] }],
+    });
     await qaRepository.deleteSession(adminId, sessionId);
 
     const messages = await database.query<{ count: string }>("SELECT count(*) FROM qa_messages");
@@ -164,6 +176,32 @@ describe("Q&A repository", () => {
     await qaRepository.settleQuestion({ adminId, messageId: reservation.messageId, status: "failed" });
   });
 
+  it("creates a session and its first question using the current Q&A schema", async () => {
+    const reservation = await qaRepository.beginQuestion({
+      adminId,
+      question: "first question",
+      day: "2026-11-15",
+    });
+
+    expect(reservation).toMatchObject({ allowed: true, submissionSequence: 1 });
+    await qaRepository.settleQuestion({
+      adminId,
+      messageId: reservation.messageId,
+      status: "succeeded",
+      answer: "answer",
+      modelId: "test-model",
+      inputTokens: 3,
+      outputTokens: 2,
+    });
+
+    const session = await qaRepository.getSession(adminId, reservation.sessionId);
+    expect(session).toMatchObject({
+      id: reservation.sessionId,
+      title: "first question",
+      messages: [{ question: "first question", status: "succeeded", modelId: "test-model", inputTokens: 3, outputTokens: 2 }],
+    });
+  });
+
   it("returns only matching current article versions with bounded text excerpts", async () => {
     const category = await database.query<{ id: string }>("SELECT id FROM categories WHERE slug = 'engineering'");
     const irrelevantArticle = await database.query<{ id: string }>(`
@@ -179,7 +217,12 @@ describe("Q&A repository", () => {
     const related = await qaRepository.searchPublishedSources("数据库事务有什么作用？", 5);
 
     expect(related).toHaveLength(1);
-    expect(related[0]).toMatchObject({ articleVersionId, contentText: "数据库事务保证状态变更的一致性。" });
+    expect(related[0]).toMatchObject({
+      articleVersionId,
+      slug: expect.stringMatching(/^\d+$/),
+      url: expect.stringMatching(/^\/articles\/\d+$/),
+      contentText: "数据库事务保证状态变更的一致性。",
+    });
     expect(related[0].contentText.length).toBeLessThanOrEqual(1600);
     await expect(qaRepository.findPublishedSources([irrelevantVersion.rows[0].id], "事务", 5)).resolves.toEqual([]);
     await expect(qaRepository.findPublishedSources([articleVersionId], "事务", 5)).resolves.toMatchObject([
@@ -256,7 +299,7 @@ describe("Q&A repository", () => {
     expect(counts.rows).toEqual([{ quota_day: "2026-11-16", successful_count: 1 }]);
   });
 
-  it("adds the shared audit columns to every Q&A business table", async () => {
+  it("matches the current Q&A schema without actor audit columns", async () => {
     const columns = await database.query<{ table_name: string; column_name: string }>(`
       SELECT table_name, column_name FROM information_schema.columns
       WHERE table_schema = 'public' AND table_name IN (
@@ -269,11 +312,35 @@ describe("Q&A repository", () => {
       tableColumns.add(columnName);
       columnsByTable.set(tableName, tableColumns);
     }
-    for (const table of ["qa_sessions", "qa_daily_quotas", "qa_messages", "qa_citations"]) {
-      expect([...columnsByTable.get(table)!]).toEqual(expect.arrayContaining([
-        "created_at", "created_by", "updated_at", "updated_by", "del_flag",
-      ]));
+    for (const table of ["qa_sessions", "qa_messages", "qa_citations"]) {
+      expect(columnsByTable.get(table)).not.toContain("created_by");
+      expect(columnsByTable.get(table)).not.toContain("updated_by");
     }
+    expect([...columnsByTable.get("qa_daily_quotas")!]).toEqual(expect.arrayContaining([
+      "admin_id", "quota_day", "successful_count", "reserved_count",
+    ]));
+    expect(columnsByTable.get("qa_daily_quotas")).not.toContain("updated_at");
+    expect(columnsByTable.get("qa_daily_quotas")).not.toContain("updated_by");
+  });
+
+  it("keeps session reads, writes, and deletion scoped to the owning admin", async () => {
+    const sessionId = await createSession();
+    const otherAdmin = await database.query<{ id: string }>(`
+      INSERT INTO users (email, display_name, password_hash, role, status)
+      VALUES ('other-admin@example.test', 'Other Admin', 'hash', 'admin', 'active') RETURNING id
+    `);
+    const otherAdminId = otherAdmin.rows[0].id;
+
+    await expect(qaRepository.getSession(otherAdminId, sessionId)).resolves.toBeUndefined();
+    await expect(qaRepository.listSessions(otherAdminId)).resolves.toEqual([]);
+    await qaRepository.deleteSession(otherAdminId, sessionId);
+    await expect(qaRepository.getSession(adminId, sessionId)).resolves.toMatchObject({ id: sessionId });
+    await expect(qaRepository.beginQuestion({
+      adminId: otherAdminId,
+      sessionId,
+      question: "cross-admin question",
+      day: "2026-11-15",
+    })).rejects.toThrow("Q&A session is not available.");
   });
 
   it("reclaims crashed processing questions after 180 seconds without expiring a 125-second active request", async () => {

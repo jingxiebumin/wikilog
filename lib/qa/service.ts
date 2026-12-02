@@ -2,6 +2,7 @@ import "server-only";
 import { AuthError } from "@/lib/auth/errors";
 import type { Session } from "@/lib/auth/types";
 import { searchPublishedWikiPages } from "@/lib/wiki/service";
+import { logQaDiagnostic } from "./diagnostics";
 import { QA_SETTINGS_DEFAULTS, type QaBusinessSettings } from "./settings";
 
 export type QaCitation = {
@@ -185,8 +186,9 @@ export function createQaService(input: {
         const status = error instanceof Error && error.name === "TimeoutError" ? "timed_out" : "failed";
         try {
           await repository.settleQuestion({ adminId: admin.id, messageId: reservation.messageId, status });
-        } catch {
+        } catch (settlementError) {
           // Preserve a generic error even if storing the failure also fails.
+          logQaDiagnostic("messages.record-provider-failure", settlementError);
         }
         throw new AuthError("MODEL_UNAVAILABLE", status === "timed_out" ? "问答请求超时，请主动重试。" : "问答暂时无法完成，请稍后重试。");
       }

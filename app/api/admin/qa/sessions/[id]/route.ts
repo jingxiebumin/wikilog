@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/service";
-import { adminErrorResponse } from "@/lib/auth/route-utils";
+import { adminQaErrorResponse } from "@/lib/qa/route-utils";
 import { deleteAdminQaSession, getAdminQaSession } from "@/lib/qa";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -11,7 +11,7 @@ export async function GET(_request: Request, context: RouteContext) {
     const { id } = await context.params;
     return NextResponse.json({ session: await getAdminQaSession(session, id) });
   } catch (error) {
-    return adminErrorResponse(error);
+    return adminQaErrorResponse(error, "sessions.get");
   }
 }
 
@@ -22,6 +22,6 @@ export async function DELETE(_request: Request, context: RouteContext) {
     await deleteAdminQaSession(session, id);
     return NextResponse.json({ ok: true });
   } catch (error) {
-    return adminErrorResponse(error);
+    return adminQaErrorResponse(error, "sessions.delete");
   }
 }

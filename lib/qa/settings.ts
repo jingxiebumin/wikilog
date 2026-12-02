@@ -3,6 +3,7 @@ import { AuthError } from "@/lib/auth/errors";
 import type { Session } from "@/lib/auth/types";
 import { hasDatabase } from "@/lib/db";
 import { readQaConfig } from "./config";
+import { logQaDiagnostic } from "./diagnostics";
 import * as repository from "./settings-repository";
 
 export const QA_SETTINGS_DEFAULTS = {
@@ -127,7 +128,8 @@ export function computeQaRuntimeStatus(settings: QaBusinessSettings, env = readQ
 export async function getQaSettings(): Promise<QaBusinessSettings> {
   try {
     return toQaBusinessSettings(await repository.getQaSettings());
-  } catch {
+  } catch (error) {
+    logQaDiagnostic("settings.read", error);
     throw new AuthError("DATABASE_UNAVAILABLE", "问答配置暂时不可用。");
   }
 }
@@ -140,6 +142,7 @@ export async function updateQaSettings(session: Session, input: UpdateInput): Pr
     return toQaBusinessSettings(await repository.updateQaSettings(validated, session.id));
   } catch (error) {
     if (error instanceof AuthError) throw error;
+    logQaDiagnostic("settings.update", error);
     throw new AuthError("DATABASE_UNAVAILABLE", "问答配置暂时不可用。");
   }
 }

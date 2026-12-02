@@ -1,14 +1,15 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/service";
-import { adminErrorResponse, readBody } from "@/lib/auth/route-utils";
+import { readBody } from "@/lib/auth/route-utils";
 import { askAdminQaQuestion, listAdminQaSessions } from "@/lib/qa";
+import { adminQaErrorResponse } from "@/lib/qa/route-utils";
 
 export async function GET() {
   try {
     const session = await requireSession({ admin: true });
     return NextResponse.json({ sessions: await listAdminQaSessions(session) });
   } catch (error) {
-    return adminErrorResponse(error);
+    return adminQaErrorResponse(error, "sessions.list");
   }
 }
 
@@ -22,6 +23,6 @@ export async function POST(request: Request) {
     });
     return NextResponse.json(answer, { status: 201 });
   } catch (error) {
-    return adminErrorResponse(error);
+    return adminQaErrorResponse(error, "sessions.ask");
   }
 }

@@ -1,15 +1,16 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/service";
-import { adminErrorResponse, readBody } from "@/lib/auth/route-utils";
+import { readBody } from "@/lib/auth/route-utils";
 import { getAdminQaSettings } from "@/lib/qa";
 import { resetQaSettings, updateQaSettings } from "@/lib/qa/settings";
+import { adminQaErrorResponse } from "@/lib/qa/route-utils";
 
 export async function GET() {
   try {
     await requireSession({ admin: true });
     return NextResponse.json(await getAdminQaSettings());
   } catch (error) {
-    return adminErrorResponse(error);
+    return adminQaErrorResponse(error, "settings.view");
   }
 }
 
@@ -32,6 +33,6 @@ export async function PATCH(request: Request) {
     const settings = input ? await updateQaSettings(session, input) : await resetQaSettings(session);
     return NextResponse.json(settings);
   } catch (error) {
-    return adminErrorResponse(error);
+    return adminQaErrorResponse(error, "settings.update");
   }
 }

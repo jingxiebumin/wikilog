@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/service";
-import { readBody, adminErrorResponse } from "@/lib/auth/route-utils";
+import { readBody } from "@/lib/auth/route-utils";
 import { askAdminQaQuestion } from "@/lib/qa";
+import { adminQaErrorResponse } from "@/lib/qa/route-utils";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -16,6 +17,6 @@ export async function POST(request: Request, context: RouteContext) {
     });
     return NextResponse.json(answer, { status: 201 });
   } catch (error) {
-    return adminErrorResponse(error);
+    return adminQaErrorResponse(error, "messages.ask");
   }
 }
