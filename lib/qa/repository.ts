@@ -22,7 +22,6 @@ const database = (): Db => {
 
 const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-const MAX_ARTICLE_CONTEXT_CHARACTERS = 1600;
 
 function searchTerms(query: string): string[] {
   const normalized = query.toLocaleLowerCase("zh-CN")
@@ -40,11 +39,11 @@ function searchTerms(query: string): string[] {
   return [...terms].slice(0, 12);
 }
 
-function sourceSearchQuery(onlyIds: boolean) {
+function sourceSearchQuery(onlyIds: boolean, maxCharacters: number) {
   return `
     SELECT v.id AS "articleVersionId", a.slug, v.title,
       '/articles/' || a.slug AS url,
-      substring(v.content_text FROM greatest(position(lower(matched_source.term) IN lower(v.content_text)) - 400, 1) FOR ${MAX_ARTICLE_CONTEXT_CHARACTERS}) AS "contentText"
+      substring(v.content_text FROM greatest(position(lower(matched_source.term) IN lower(v.content_text)) - 400, 1) FOR ${Math.max(1, Math.min(Math.floor(maxCharacters), 10000))}) AS "contentText"
     FROM articles a
     JOIN article_versions v ON v.id = a.current_published_version_id AND v.article_id = a.id
     JOIN categories c ON c.id = a.category_id AND c.del_flag = false
@@ -64,13 +63,13 @@ function sourceSearchQuery(onlyIds: boolean) {
   `;
 }
 
-async function findRelevantPublishedSources(query: string, limit: number, articleVersionIds?: string[]): Promise<QaSource[]> {
+async function findRelevantPublishedSources(query: string, limit: number, articleVersionIds?: string[], maxCharacters = 1600): Promise<QaSource[]> {
   const terms = searchTerms(query);
   if (terms.length === 0 || (articleVersionIds && articleVersionIds.length === 0)) return [];
   const boundedLimit = Math.max(1, Math.min(Math.floor(limit), 5));
   const result = articleVersionIds
-    ? await database().query<QueryResultRow & QaSource>(sourceSearchQuery(true), [terms, [...new Set(articleVersionIds)], boundedLimit])
-    : await database().query<QueryResultRow & QaSource>(sourceSearchQuery(false), [terms, boundedLimit]);
+    ? await database().query<QueryResultRow & QaSource>(sourceSearchQuery(true, maxCharacters), [terms, [...new Set(articleVersionIds)], boundedLimit])
+    : await database().query<QueryResultRow & QaSource>(sourceSearchQuery(false, maxCharacters), [terms, boundedLimit]);
   return result.rows;
 }
 
@@ -167,12 +166,12 @@ export const qaRepository: QaRepository = {
     await database().query("DELETE FROM qa_sessions WHERE id = $1 AND admin_id = $2", [sessionId, adminId]);
   },
 
-  async searchPublishedSources(query, limit) {
-    return findRelevantPublishedSources(query, limit);
+  async searchPublishedSources(query, limit, maxCharacters) {
+    return findRelevantPublishedSources(query, limit, undefined, maxCharacters);
   },
 
-  async findPublishedSources(articleVersionIds, query, limit) {
-    return findRelevantPublishedSources(query, limit, articleVersionIds);
+  async findPublishedSources(articleVersionIds, query, limit, maxCharacters) {
+    return findRelevantPublishedSources(query, limit, articleVersionIds, maxCharacters);
   },
 
   async beginQuestion({ adminId, sessionId, question, day }) {
@@ -278,9 +277,9 @@ export const qaRepository: QaRepository = {
         const counted = await client.query(`
           UPDATE qa_daily_quotas SET successful_count = successful_count + 1,
             updated_at = now(), updated_by = $3
-          WHERE admin_id = $1 AND quota_day = $2 AND successful_count < 5
+            WHERE admin_id = $1 AND quota_day = $2 AND successful_count < $4
           RETURNING successful_count
-        `, [input.adminId, quotaDay, input.adminId]);
+        `, [input.adminId, quotaDay, input.adminId, Math.max(1, input.dailySuccessLimit ?? 5)]);
         successCounted = counted.rowCount === 1;
         if (!successCounted) {
           status = "refused";

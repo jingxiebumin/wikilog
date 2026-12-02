@@ -1,12 +1,36 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/service";
-import { adminErrorResponse } from "@/lib/auth/route-utils";
+import { adminErrorResponse, readBody } from "@/lib/auth/route-utils";
 import { getAdminQaSettings } from "@/lib/qa";
+import { resetQaSettings, updateQaSettings } from "@/lib/qa/settings";
 
 export async function GET() {
   try {
     await requireSession({ admin: true });
-    return NextResponse.json(getAdminQaSettings());
+    return NextResponse.json(await getAdminQaSettings());
+  } catch (error) {
+    return adminErrorResponse(error);
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const session = await requireSession({ admin: true });
+    const body = await readBody(request);
+    const input = body.reset === "true" ? undefined : {
+      enabled: body.enabled === undefined ? undefined : body.enabled === "true",
+      dailySuccessLimit: body.dailySuccessLimit === undefined ? undefined : Number(body.dailySuccessLimit),
+      questionMaxChars: body.questionMaxChars === undefined ? undefined : Number(body.questionMaxChars),
+      answerMaxChars: body.answerMaxChars === undefined ? undefined : Number(body.answerMaxChars),
+      requestTimeoutSeconds: body.requestTimeoutSeconds === undefined ? undefined : Number(body.requestTimeoutSeconds),
+      wikiMaxPages: body.wikiMaxPages === undefined ? undefined : Number(body.wikiMaxPages),
+      articleFallbackMaxSources: body.articleFallbackMaxSources === undefined ? undefined : Number(body.articleFallbackMaxSources),
+      wikiPageMaxChars: body.wikiPageMaxChars === undefined ? undefined : Number(body.wikiPageMaxChars),
+      articleExcerptMaxChars: body.articleExcerptMaxChars === undefined ? undefined : Number(body.articleExcerptMaxChars),
+      defaultModelId: body.defaultModelId === undefined ? undefined : body.defaultModelId,
+    };
+    const settings = input ? await updateQaSettings(session, input) : await resetQaSettings(session);
+    return NextResponse.json(settings);
   } catch (error) {
     return adminErrorResponse(error);
   }

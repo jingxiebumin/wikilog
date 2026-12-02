@@ -4,15 +4,21 @@ import { readQaConfig } from "./config";
 import { deepSeekProvider } from "./deepseek";
 import { qaRepository } from "./repository";
 import { createQaService } from "./service";
-
-const config = readQaConfig();
+import { computeQaRuntimeStatus, getAdminQaSettingsView, getQaSettings, QA_SETTINGS_DEFAULTS } from "./settings";
 
 const service = createQaService({
   repository: qaRepository,
   provider: deepSeekProvider,
-  enabled: config.enabled && hasDatabase,
-  modelId: config.modelIds[0],
-  modelIds: config.modelIds,
+  runtime: async () => {
+    const env = readQaConfig();
+    try {
+      const settings = await getQaSettings();
+      const runtime = computeQaRuntimeStatus(settings, env, hasDatabase);
+      return { settings, available: runtime.available, modelIds: env.modelIds };
+    } catch {
+      return { settings: { ...QA_SETTINGS_DEFAULTS }, available: false, modelIds: env.modelIds };
+    }
+  },
 });
 
 export const listAdminQaSessions = service.listSessions;
@@ -20,10 +26,12 @@ export const getAdminQaSession = service.getSession;
 export const deleteAdminQaSession = service.deleteSession;
 export const askAdminQaQuestion = service.ask;
 
-export function getAdminQaSettings() {
+export async function getAdminQaSettings() {
+  const view = await getAdminQaSettingsView();
   return {
-    enabled: config.enabled && hasDatabase,
-    models: config.enabled && hasDatabase ? config.modelIds : [],
-    canSelectModel: config.enabled && hasDatabase && config.modelIds.length > 1,
+    ...view,
+    enabled: view.available,
+    models: view.models,
+    canSelectModel: view.models.length > 1,
   };
 }

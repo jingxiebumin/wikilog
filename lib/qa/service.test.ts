@@ -168,6 +168,37 @@ describe("admin article Q&A service", () => {
     expect(context.sources.every(({ contentText }) => contentText.length === 1600)).toBe(true);
   });
 
+  it("uses updated server settings for limits, timeout and quota", async () => {
+    const { service, wikiSearch, findPublishedSources, complete, repository } = dependencies({
+      settings: {
+        enabled: true,
+        dailySuccessLimit: 2,
+        questionMaxChars: 20,
+        answerMaxChars: 30,
+        requestTimeoutSeconds: 7,
+        wikiMaxPages: 1,
+        articleFallbackMaxSources: 1,
+        wikiPageMaxChars: 11,
+        articleExcerptMaxChars: 13,
+        defaultModelId: "deepseek-chat",
+      },
+      modelId: "deepseek-chat",
+      modelIds: ["deepseek-chat"],
+    });
+    const source = { articleVersionId: "version", slug: "article", title: "文章", url: "/articles/article", contentText: "原文内容".repeat(20) };
+    wikiSearch.mockResolvedValue(Array.from({ length: 3 }, (_, index) => ({ slug: `wiki-${index}`, title: "主题", body: "页面".repeat(20), sources: [{ articleVersionId: "version" }] })));
+    findPublishedSources.mockResolvedValue([source]);
+    complete.mockResolvedValue({ answer: "回答", refused: false, evidenceSupported: true, citations: [{ sourceId: "version", quote: "原文内容" }], inputTokens: 1, outputTokens: 1 });
+
+    await service.ask(admin(), { question: "短问题" });
+
+    expect(wikiSearch).toHaveBeenCalledWith("短问题", 1);
+    expect(findPublishedSources).toHaveBeenCalledWith(["version"], "短问题", 1, 13);
+    expect(complete).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: 7000, maxOutputTokens: 45, wikiPages: [expect.objectContaining({ slug: "wiki-0", body: expect.any(String) })], sources: [{ ...source, contentText: source.contentText.slice(0, 13) }] }));
+    expect(vi.mocked(complete).mock.calls[0][0].wikiPages[0].body).toHaveLength(11);
+    expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ dailySuccessLimit: 2 }));
+  });
+
   it("keeps Q&A unavailable unless both the feature and data-policy gates are enabled", async () => {
     const { service, provider, wikiSearch, repository } = dependencies({ enabled: false });
 

@@ -1,0 +1,162 @@
+import "server-only";
+import { AuthError } from "@/lib/auth/errors";
+import type { Session } from "@/lib/auth/types";
+import { hasDatabase } from "@/lib/db";
+import { readQaConfig } from "./config";
+import * as repository from "./settings-repository";
+
+export const QA_SETTINGS_DEFAULTS = {
+  enabled: false,
+  dailySuccessLimit: 5,
+  questionMaxChars: 2000,
+  answerMaxChars: 800,
+  requestTimeoutSeconds: 60,
+  wikiMaxPages: 3,
+  articleFallbackMaxSources: 5,
+  wikiPageMaxChars: 4000,
+  articleExcerptMaxChars: 1600,
+  defaultModelId: "deepseek-chat",
+};
+
+export type QaBusinessSettings = {
+  enabled: boolean;
+  dailySuccessLimit: number;
+  questionMaxChars: number;
+  answerMaxChars: number;
+  requestTimeoutSeconds: number;
+  wikiMaxPages: number;
+  articleFallbackMaxSources: number;
+  wikiPageMaxChars: number;
+  articleExcerptMaxChars: number;
+  defaultModelId: string;
+  updatedAt?: string;
+  updatedBy?: string | null;
+};
+export type QaSettingsRow = Omit<QaBusinessSettings, "updatedAt" | "updatedBy"> & { updatedAt: string; updatedBy: string | null };
+
+export const QA_SETTINGS_LIMITS = {
+  dailySuccessLimit: [1, 100],
+  questionMaxChars: [1, 10000],
+  answerMaxChars: [1, 4000],
+  requestTimeoutSeconds: [1, 300],
+  wikiMaxPages: [1, 20],
+  articleFallbackMaxSources: [1, 20],
+  wikiPageMaxChars: [1, 20000],
+  articleExcerptMaxChars: [1, 10000],
+} as const;
+
+type UpdateInput = Partial<Omit<QaBusinessSettings, "updatedAt" | "updatedBy">>;
+type RuntimeStatus = {
+  apiKeyConfigured: boolean;
+  modelAllowlistValid: boolean;
+  dataPolicyVerified: boolean;
+  databaseAvailable: boolean;
+  enabled: boolean;
+  available: boolean;
+  disabledReason: string | null;
+  models: string[];
+};
+
+function requireAdmin(session: Session) {
+  if (session.role !== "admin" || session.status !== "active" || session.passwordResetRequired) {
+    throw new AuthError("FORBIDDEN", "没有访问权限。");
+  }
+}
+
+function validateInteger(name: keyof typeof QA_SETTINGS_LIMITS, value: unknown): number {
+  const [min, max] = QA_SETTINGS_LIMITS[name];
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    throw new AuthError("INVALID_INPUT", "问答配置取值不在允许范围内。");
+  }
+  return value;
+}
+
+function validateModelId(value: unknown, modelIds: string[]): string {
+  if (typeof value !== "string" || !modelIds.includes(value)) {
+    throw new AuthError("INVALID_INPUT", "请选择服务端提供的问答模型。");
+  }
+  return value;
+}
+
+export function validateQaSettings(input: UpdateInput, modelIds: string[]): UpdateInput {
+  const result: UpdateInput = {};
+  for (const name of Object.keys(QA_SETTINGS_LIMITS) as Array<keyof typeof QA_SETTINGS_LIMITS>) {
+    if (input[name] !== undefined) result[name] = validateInteger(name, input[name]);
+  }
+  if (input.enabled !== undefined) {
+    if (typeof input.enabled !== "boolean") throw new AuthError("INVALID_INPUT", "启用状态无效。");
+    result.enabled = input.enabled;
+  }
+  if (input.defaultModelId !== undefined) result.defaultModelId = validateModelId(input.defaultModelId, modelIds);
+  return result;
+}
+
+export function toQaBusinessSettings(row: QaSettingsRow): QaBusinessSettings {
+  return { ...row };
+}
+
+function readModelAllowlist(): string[] {
+  return readQaConfig().modelIds;
+}
+
+export function computeQaRuntimeStatus(settings: QaBusinessSettings, env = readQaConfig(), databaseAvailable = hasDatabase): RuntimeStatus {
+  const models = env.modelIds;
+  const modelAllowlistValid = models.length > 0 && models.includes(settings.defaultModelId);
+  const checks: Array<[boolean, string]> = [
+    [databaseAvailable, "数据库不可用。"],
+    [settings.enabled, "数据库中的问答开关未启用。"],
+    [env.enabled, "部署级问答安全门槛未满足。"],
+    [env.dataPolicyVerified, "DeepSeek 数据政策尚未核验。"],
+    [Boolean(env.apiKey), "服务端 API Key 未配置。"],
+    [models.length > 0, "服务端模型 allowlist 无效。"],
+    [modelAllowlistValid, "默认模型不在服务端 allowlist 中。"],
+  ];
+  const failed = checks.find(([ok]) => !ok);
+  return {
+    apiKeyConfigured: Boolean(env.apiKey),
+    modelAllowlistValid,
+    dataPolicyVerified: env.dataPolicyVerified,
+    databaseAvailable,
+    enabled: settings.enabled,
+    available: !failed,
+    disabledReason: failed?.[1] ?? null,
+    models,
+  };
+}
+
+export async function getQaSettings(): Promise<QaBusinessSettings> {
+  try {
+    return toQaBusinessSettings(await repository.getQaSettings());
+  } catch {
+    throw new AuthError("DATABASE_UNAVAILABLE", "问答配置暂时不可用。");
+  }
+}
+
+export async function updateQaSettings(session: Session, input: UpdateInput): Promise<QaBusinessSettings> {
+  requireAdmin(session);
+  const modelIds = readModelAllowlist();
+  const validated = validateQaSettings(input, modelIds);
+  try {
+    return toQaBusinessSettings(await repository.updateQaSettings(validated, session.id));
+  } catch (error) {
+    if (error instanceof AuthError) throw error;
+    throw new AuthError("DATABASE_UNAVAILABLE", "问答配置暂时不可用。");
+  }
+}
+
+export async function resetQaSettings(session: Session): Promise<QaBusinessSettings> {
+  return updateQaSettings(session, QA_SETTINGS_DEFAULTS);
+}
+
+export async function getAdminQaSettingsView(): Promise<QaBusinessSettings & RuntimeStatus> {
+  const env = readQaConfig();
+  let settings: QaBusinessSettings;
+  let databaseAvailable = hasDatabase;
+  try {
+    settings = await getQaSettings();
+  } catch {
+    databaseAvailable = false;
+    settings = { ...QA_SETTINGS_DEFAULTS };
+  }
+  return { ...settings, ...computeQaRuntimeStatus(settings, env, databaseAvailable) };
+}

@@ -50,7 +50,7 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
     : article.body;
   const headings = Array.isArray(bodyBlocks) ? getArticleHeadings(bodyBlocks) : [];
   const session = await getCurrentSession();
-  const qaSettings = session?.role === "admin" ? getAdminQaSettings() : { enabled: false };
+  const qaSettings = session?.role === "admin" ? await getAdminQaSettings() : { enabled: false };
   const favorite = session && !session.passwordResetRequired
     ? await readerHasFavorite(session, article.slug)
     : false;

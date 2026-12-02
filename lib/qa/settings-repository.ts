@@ -1,0 +1,65 @@
+import "server-only";
+import type { QueryResultRow } from "pg";
+import { pool } from "@/lib/db";
+import type { QaBusinessSettings, QaSettingsRow } from "./settings";
+
+type Database = NonNullable<typeof pool>;
+type Row = QueryResultRow & {
+  singleton: boolean; enabled: boolean; daily_success_limit: number; question_max_chars: number;
+  answer_max_chars: number; request_timeout_seconds: number; wiki_max_pages: number;
+  article_fallback_max_sources: number; wiki_page_max_chars: number; article_excerpt_max_chars: number;
+  default_model_id: string; updated_at: Date; updated_by: string | null;
+};
+
+const database = (): Database => {
+  if (!pool) throw new Error("Database is unavailable.");
+  return pool;
+};
+
+function map(row: Row): QaSettingsRow {
+  return {
+    enabled: row.enabled,
+    dailySuccessLimit: row.daily_success_limit,
+    questionMaxChars: row.question_max_chars,
+    answerMaxChars: row.answer_max_chars,
+    requestTimeoutSeconds: row.request_timeout_seconds,
+    wikiMaxPages: row.wiki_max_pages,
+    articleFallbackMaxSources: row.article_fallback_max_sources,
+    wikiPageMaxChars: row.wiki_page_max_chars,
+    articleExcerptMaxChars: row.article_excerpt_max_chars,
+    defaultModelId: row.default_model_id,
+    updatedAt: row.updated_at.toISOString(),
+    updatedBy: row.updated_by,
+  };
+}
+
+export async function getQaSettings(): Promise<QaSettingsRow> {
+  const result = await database().query<Row>(`
+    SELECT singleton, enabled, daily_success_limit, question_max_chars, answer_max_chars,
+      request_timeout_seconds, wiki_max_pages, article_fallback_max_sources,
+      wiki_page_max_chars, article_excerpt_max_chars, default_model_id, updated_at, updated_by
+    FROM ai_qa_settings WHERE singleton = true
+  `);
+  if (!result.rows[0]) throw new Error("Q&A settings are unavailable.");
+  return map(result.rows[0]);
+}
+
+export async function updateQaSettings(input: Partial<Omit<QaBusinessSettings, "updatedAt" | "updatedBy">>, actorId: string): Promise<QaSettingsRow> {
+  const result = await database().query<Row>(`
+    UPDATE ai_qa_settings SET
+      enabled = COALESCE($1, enabled), daily_success_limit = COALESCE($2, daily_success_limit),
+      question_max_chars = COALESCE($3, question_max_chars), answer_max_chars = COALESCE($4, answer_max_chars),
+      request_timeout_seconds = COALESCE($5, request_timeout_seconds), wiki_max_pages = COALESCE($6, wiki_max_pages),
+      article_fallback_max_sources = COALESCE($7, article_fallback_max_sources), wiki_page_max_chars = COALESCE($8, wiki_page_max_chars),
+      article_excerpt_max_chars = COALESCE($9, article_excerpt_max_chars), default_model_id = COALESCE($10, default_model_id),
+      updated_at = now(), updated_by = $11
+    WHERE singleton = true
+    RETURNING singleton, enabled, daily_success_limit, question_max_chars, answer_max_chars,
+      request_timeout_seconds, wiki_max_pages, article_fallback_max_sources,
+      wiki_page_max_chars, article_excerpt_max_chars, default_model_id, updated_at, updated_by
+  `, [input.enabled ?? null, input.dailySuccessLimit ?? null, input.questionMaxChars ?? null, input.answerMaxChars ?? null,
+    input.requestTimeoutSeconds ?? null, input.wikiMaxPages ?? null, input.articleFallbackMaxSources ?? null,
+    input.wikiPageMaxChars ?? null, input.articleExcerptMaxChars ?? null, input.defaultModelId ?? null, actorId]);
+  if (!result.rows[0]) throw new Error("Q&A settings are unavailable.");
+  return map(result.rows[0]);
+}

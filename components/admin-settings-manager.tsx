@@ -10,10 +10,11 @@ import { toast } from "@/components/toast";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 
 type TaxonomyType = "category" | "tag";
+type SettingsTab = "qa" | TaxonomyType;
 type TaxonomyItem = { id: string; slug: string; name: string };
 type Taxonomy = { categories: TaxonomyItem[]; tags: TaxonomyItem[] };
 
-async function requestJson(url: string, method: string, body?: Record<string, string>) {
+async function requestJson<T = void>(url: string, method: string, body?: Record<string, string>): Promise<T> {
   const response = await fetch(url, {
     method,
     headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
@@ -21,10 +22,32 @@ async function requestJson(url: string, method: string, body?: Record<string, st
   });
   const payload = await response.json().catch(() => ({})) as { error?: string };
   if (!response.ok) throw new Error(payload.error ?? "请求无法完成，请稍后重试。");
+  return payload as T;
 }
 
-export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Taxonomy }) {
+type QaSettings = {
+  enabled: boolean;
+  dailySuccessLimit: number;
+  questionMaxChars: number;
+  answerMaxChars: number;
+  requestTimeoutSeconds: number;
+  wikiMaxPages: number;
+  articleFallbackMaxSources: number;
+  wikiPageMaxChars: number;
+  articleExcerptMaxChars: number;
+  defaultModelId: string;
+  models: string[];
+  apiKeyConfigured: boolean;
+  modelAllowlistValid: boolean;
+  dataPolicyVerified: boolean;
+  databaseAvailable: boolean;
+  available: boolean;
+  disabledReason: string | null;
+};
+
+export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { initialTaxonomy: Taxonomy; initialQaSettings: QaSettings }) {
   const [taxonomy, setTaxonomy] = useState(initialTaxonomy);
+  const [selectedTab, setSelectedTab] = useState<SettingsTab>("qa");
   const [selectedType, setSelectedType] = useState<TaxonomyType>("category");
   const [editing, setEditing] = useState<TaxonomyItem>();
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -32,6 +55,9 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
   const [slug, setSlug] = useState("");
   const [busy, setBusy] = useState(false);
   const [pendingRemoval, setPendingRemoval] = useState<TaxonomyItem>();
+  const [qaSettings, setQaSettings] = useState(initialQaSettings);
+  const [qaBusy, setQaBusy] = useState(false);
+  const [qaResetOpen, setQaResetOpen] = useState(false);
 
   const items = selectedType === "category" ? taxonomy.categories : taxonomy.tags;
   const typeLabel = selectedType === "category" ? "分类" : "标签";
@@ -90,14 +116,57 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
     }
   }
 
+  async function reloadQa() {
+    const result = await requestJson<QaSettings>("/api/admin/qa/settings", "GET");
+    setQaSettings(result);
+  }
+
+  async function saveQa(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setQaBusy(true);
+    try {
+      const form = new FormData(event.currentTarget);
+      const body: Record<string, string> = { enabled: form.get("enabled") === "on" ? "true" : "false", defaultModelId: String(form.get("defaultModelId") ?? "") };
+      for (const name of ["dailySuccessLimit", "questionMaxChars", "answerMaxChars", "requestTimeoutSeconds", "wikiMaxPages", "articleFallbackMaxSources", "wikiPageMaxChars", "articleExcerptMaxChars"]) {
+        body[name] = String(form.get(name) ?? "");
+      }
+      await requestJson("/api/admin/qa/settings", "PATCH", body);
+      await reloadQa();
+      toast.success("AI 问答配置已保存。");
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "AI 问答配置保存失败。");
+    } finally {
+      setQaBusy(false);
+    }
+  }
+
+  async function resetQa() {
+    setQaBusy(true);
+    try {
+      await requestJson("/api/admin/qa/settings", "PATCH", { reset: "true" });
+      await reloadQa();
+      toast.success("AI 问答配置已重置为安全默认值。");
+      setQaResetOpen(false);
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "AI 问答配置重置失败。");
+    } finally {
+      setQaBusy(false);
+    }
+  }
+
   return (
     <div className="admin-settings-manager">
       <Tabs
         ariaLabel="系统设置类型"
-        items={[{ value: "category", label: "文章分类" }, { value: "tag", label: "文章标签" }]}
-        onValueChange={(value) => setSelectedType(value as TaxonomyType)}
-        value={selectedType}
+        items={[{ value: "qa", label: "AI 问答设置" }, { value: "category", label: "文章分类" }, { value: "tag", label: "文章标签" }]}
+        onValueChange={(value) => {
+          const tab = value as SettingsTab;
+          setSelectedTab(tab);
+          if (tab === "category" || tab === "tag") setSelectedType(tab);
+        }}
+        value={selectedTab}
       />
+      {selectedTab !== "qa" ? <>
       <div className="admin-reader-toolbar">
         <p className="form-help">{selectedType === "category" ? "每篇文章选择一个分类。" : "每篇文章最多选择两个标签。"}</p>
         <Button className="add-taxonomy-button" disabled={busy} onClick={openCreate} type="button">添加{typeLabel}</Button>
@@ -135,6 +204,26 @@ export function AdminSettingsManager({ initialTaxonomy }: { initialTaxonomy: Tax
           <div className="profile-form-actions"><Button disabled={busy} type="submit">{busy ? "保存中…" : "保存"}</Button><Button variant="neutral" disabled={busy} onClick={() => setDialogOpen(false)} type="button">取消</Button></div>
         </form>
       </dialog> : null}
+      </> : null}
+      {selectedTab === "qa" ? <section aria-labelledby="qa-settings-title" className="mt-8">
+        <div className="mb-4 flex items-start justify-between gap-4"><div><h2 className="text-lg font-semibold" id="qa-settings-title">AI 问答设置</h2><p className="form-help">数据库开关只控制业务配置；问答最终可用状态还需要部署安全门槛全部满足。</p></div><span className={`rounded-full px-2.5 py-1 text-xs ${qaSettings.available ? "bg-emerald-100 text-emerald-800" : "bg-zinc-100 text-zinc-600"}`}>{qaSettings.available ? "最终可用" : "安全关闭"}</span></div>
+        <form className="grid gap-4 md:grid-cols-2" onSubmit={saveQa}>
+          <label className="form-field md:col-span-2"><span className={FORM_LABEL_CLASS}><input defaultChecked={qaSettings.enabled} name="enabled" type="checkbox" /> 数据库问答开关</span></label>
+          {[
+            ["dailySuccessLimit", "每日成功回答上限"], ["questionMaxChars", "问题最大字符数"], ["answerMaxChars", "回答最大字符数"],
+            ["requestTimeoutSeconds", "请求超时（秒）"], ["wikiMaxPages", "Wiki 最大检索页数"], ["articleFallbackMaxSources", "文章兜底最大来源数"],
+            ["wikiPageMaxChars", "Wiki 页面最大送模字符数"], ["articleExcerptMaxChars", "文章片段最大送模字符数"],
+          ].map(([name, label]) => <label className="form-field" key={name}><span className={FORM_LABEL_CLASS}>{label}</span><input className={FORM_CONTROL_CLASS} defaultValue={qaSettings[name as keyof QaSettings] as number} min={1} name={name} required type="number" /></label>)}
+          <label className="form-field md:col-span-2"><span className={FORM_LABEL_CLASS}>默认模型</span><select className={FORM_CONTROL_CLASS} defaultValue={qaSettings.defaultModelId} name="defaultModelId" required>{qaSettings.models.map((model) => <option key={model} value={model}>{model}</option>)}{qaSettings.models.length === 0 ? <option value={qaSettings.defaultModelId}>{qaSettings.defaultModelId}</option> : null}</select></label>
+          <div className="md:col-span-2 flex flex-wrap gap-3"><Button disabled={qaBusy} type="submit">{qaBusy ? "保存中…" : "保存 AI 问答设置"}</Button><Button disabled={qaBusy} onClick={() => setQaResetOpen(true)} type="button" variant="neutral">重置为安全默认值</Button></div>
+        </form>
+        <dl className="mt-6 grid gap-2 text-sm text-zinc-600 md:grid-cols-2"><StatusRow label="API Key" value={qaSettings.apiKeyConfigured ? "已配置" : "未配置"} /><StatusRow label="模型 allowlist" value={qaSettings.modelAllowlistValid ? "有效" : "无效"} /><StatusRow label="DeepSeek 数据政策" value={qaSettings.dataPolicyVerified ? "已核验" : "未核验"} /><StatusRow label="数据库" value={qaSettings.databaseAvailable ? "可用" : "不可用"} /><StatusRow label="问答最终状态" value={qaSettings.available ? "可用" : qaSettings.disabledReason ?? "安全关闭"} /></dl>
+      </section> : null}
+      <ConfirmModal confirmLabel="确认重置" message="确定将 AI 问答配置恢复为安全默认值吗？问答开关会保持关闭。" onCancel={() => setQaResetOpen(false)} onConfirm={() => void resetQa()} open={qaResetOpen} title="重置 AI 问答设置" />
     </div>
   );
+}
+
+function StatusRow({ label, value }: { label: string; value: string }) {
+  return <div className="flex items-center justify-between rounded-lg border border-zinc-200/70 px-3 py-2"><dt>{label}</dt><dd className="font-medium text-zinc-800">{value}</dd></div>;
 }
