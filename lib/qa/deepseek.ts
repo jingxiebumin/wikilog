@@ -3,8 +3,12 @@ import type { QaProvider, QaProviderResult } from "./service";
 import { readQaConfig } from "./config";
 
 type DeepSeekResponse = {
-  choices?: Array<{ message?: { content?: string } }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
+  model?: string;
+  choices?: Array<{
+    message?: { content?: string; reasoning_content?: string };
+    finish_reason?: string | null;
+  }>;
+  usage?: { prompt_tokens?: number; completion_tokens?: number; reasoning_tokens?: number };
 };
 
 type ModelAnswer = {
@@ -13,6 +17,21 @@ type ModelAnswer = {
   evidence_supported?: unknown;
   citations?: unknown;
 };
+
+const MAX_DIAGNOSTIC_BODY_CHARS = 8_000;
+
+function redactDiagnosticText(value: string, apiKey: string, privateValues: string[] = []): string {
+  const redacted = [apiKey, ...privateValues]
+    .filter((privateValue) => privateValue.length > 0)
+    .reduce((text, privateValue) => text.split(privateValue).join("<REDACTED>"), value);
+  return redacted.length > MAX_DIAGNOSTIC_BODY_CHARS
+    ? `${redacted.slice(0, MAX_DIAGNOSTIC_BODY_CHARS)}…<truncated>`
+    : redacted;
+}
+
+function logProviderFailure(details: Record<string, unknown>): void {
+  console.error("[admin-qa] DeepSeek provider request failed", details);
+}
 
 const parseModelAnswer = (content: string): ModelAnswer => {
   try {
@@ -27,7 +46,18 @@ const parseModelAnswer = (content: string): ModelAnswer => {
 export const deepSeekProvider: QaProvider = {
   async complete(input): Promise<QaProviderResult> {
     const config = readQaConfig();
+    const privateRequestValues = [
+      input.question,
+      ...input.wikiPages.flatMap(({ title, body }) => [title, body]),
+      ...input.sources.flatMap(({ title, contentText }) => [title, contentText]),
+    ];
     if (!config.apiKey || !config.modelIds.includes(input.modelId)) {
+      logProviderFailure({
+        kind: "configuration",
+        hasApiKey: Boolean(config.apiKey),
+        modelId: input.modelId,
+        allowedModelIds: config.modelIds,
+      });
       throw new Error("问答服务配置无效。");
     }
     let response: Response;
@@ -60,6 +90,20 @@ export const deepSeekProvider: QaProvider = {
         signal: AbortSignal.timeout(input.timeoutMs ?? 60_000),
       });
     } catch (error) {
+      const cause = error && typeof error === "object" && "cause" in error
+        ? (error as { cause?: unknown }).cause
+        : undefined;
+      const errorCode = cause && typeof cause === "object" && "code" in cause
+        ? (cause as { code?: unknown }).code
+        : error && typeof error === "object" && "code" in error
+          ? (error as { code?: unknown }).code
+          : undefined;
+      logProviderFailure({
+        kind: "network",
+        errorName: error instanceof Error ? error.name : typeof error,
+        errorMessage: redactDiagnosticText(error instanceof Error ? error.message : String(error), config.apiKey, privateRequestValues),
+        ...(typeof errorCode === "string" ? { errorCode } : {}),
+      });
       if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
         const timeout = new Error("问答请求超时。");
         timeout.name = "TimeoutError";
@@ -67,14 +111,68 @@ export const deepSeekProvider: QaProvider = {
       }
       throw new Error("问答服务暂时不可用。");
     }
-    if (!response.ok) throw new Error("问答服务暂时不可用。");
-    const payload = await response.json() as DeepSeekResponse;
-    const content = payload.choices?.[0]?.message?.content;
+    const responseBody = await response.text().catch((error) => {
+      logProviderFailure({
+        kind: "response-read",
+        status: response.status,
+        statusText: response.statusText,
+        errorMessage: redactDiagnosticText(error instanceof Error ? error.message : String(error), config.apiKey, privateRequestValues),
+      });
+      return "<unreadable response body>";
+    });
+    if (!response.ok) {
+      logProviderFailure({
+        kind: "http",
+        status: response.status,
+        statusText: response.statusText,
+        responseBody: redactDiagnosticText(responseBody, config.apiKey, privateRequestValues),
+      });
+      throw new Error("问答服务暂时不可用。");
+    }
+    let payload: DeepSeekResponse;
+    try {
+      payload = JSON.parse(responseBody) as DeepSeekResponse;
+    } catch (error) {
+      logProviderFailure({
+        kind: "invalid-json",
+        status: response.status,
+        statusText: response.statusText,
+        errorMessage: redactDiagnosticText(error instanceof Error ? error.message : String(error), config.apiKey, privateRequestValues),
+        responseBodyLength: responseBody.length,
+      });
+      throw new Error("问答服务返回了无法识别的内容。");
+    }
+    const choice = payload.choices?.[0];
+    const content = choice?.message?.content;
     const usage = payload.usage;
     if (!content || usage?.prompt_tokens === undefined || usage.completion_tokens === undefined) {
+      logProviderFailure({
+        kind: "incomplete-response",
+        status: response.status,
+        statusText: response.statusText,
+        model: payload.model,
+        finishReason: choice?.finish_reason ?? null,
+        hasContent: Boolean(content),
+        contentLength: content?.length ?? 0,
+        hasReasoningContent: Boolean(choice?.message?.reasoning_content),
+        reasoningContentLength: choice?.message?.reasoning_content?.length ?? 0,
+        ...(usage ? { usage } : {}),
+      });
       throw new Error("问答服务返回的数据不完整。");
     }
-    const modelAnswer = parseModelAnswer(content);
+    let modelAnswer: ModelAnswer;
+    try {
+      modelAnswer = parseModelAnswer(content);
+    } catch (error) {
+      logProviderFailure({
+        kind: "invalid-model-content",
+        status: response.status,
+        statusText: response.statusText,
+        errorMessage: redactDiagnosticText(error instanceof Error ? error.message : String(error), config.apiKey, privateRequestValues),
+        contentLength: content.length,
+      });
+      throw error;
+    }
     const citations = Array.isArray(modelAnswer.citations) ? modelAnswer.citations.flatMap((citation) => {
       if (!citation || typeof citation !== "object") return [];
       const item = citation as { sourceId?: unknown; quote?: unknown };

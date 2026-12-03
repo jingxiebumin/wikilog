@@ -41,19 +41,92 @@ describe("DeepSeek provider", () => {
     expect(body.messages[1].content).toContain("事务具备原子性");
   });
 
-  it("does not expose provider response bodies or retry provider errors", async () => {
+  it("logs upstream HTTP status and a redacted response body without retrying", async () => {
     vi.stubEnv("DEEPSEEK_API_KEY", "server-secret");
     vi.stubEnv("DEEPSEEK_TEXT_MODELS", "deepseek-chat");
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response("server-secret provider detail", { status: 500 }));
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(
+      JSON.stringify({ error: { message: "server-secret provider detail question-private article-private" } }),
+      { status: 500 },
+    ));
     vi.stubGlobal("fetch", fetchMock);
+    const logger = vi.spyOn(console, "error").mockImplementation(() => {});
 
     await expect(deepSeekProvider.complete({
       modelId: "deepseek-chat",
-      question: "问题",
+      question: "question-private",
+      wikiPages: [],
+      sources: [{ articleVersionId: "version", slug: "article", title: "title", url: "/articles/article", contentText: "article-private" }],
+      maxOutputTokens: 1200,
+    })).rejects.toThrow("问答服务暂时不可用。");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(logger).toHaveBeenCalledWith("[admin-qa] DeepSeek provider request failed", {
+      kind: "http",
+      status: 500,
+      statusText: "",
+      responseBody: '{"error":{"message":"<REDACTED> provider detail <REDACTED> <REDACTED>"}}',
+    });
+    expect(JSON.stringify(logger.mock.calls)).not.toContain("server-secret");
+    expect(JSON.stringify(logger.mock.calls)).not.toContain("question-private");
+    expect(JSON.stringify(logger.mock.calls)).not.toContain("article-private");
+  });
+
+  it("logs network error details without exposing the API key", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "server-secret");
+    vi.stubEnv("DEEPSEEK_TEXT_MODELS", "deepseek-chat");
+    const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(Object.assign(new Error("socket failed for server-secret"), { code: "ECONNRESET" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const logger = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(deepSeekProvider.complete({
+      modelId: "deepseek-chat",
+      question: "question-private",
       wikiPages: [],
       sources: [],
       maxOutputTokens: 1200,
     })).rejects.toThrow("问答服务暂时不可用。");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    expect(logger).toHaveBeenCalledWith("[admin-qa] DeepSeek provider request failed", {
+      kind: "network",
+      errorName: "Error",
+      errorMessage: "socket failed for <REDACTED>",
+      errorCode: "ECONNRESET",
+    });
+  });
+
+  it("logs incomplete-response metadata without logging reasoning or answer content", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "server-secret");
+    vi.stubEnv("DEEPSEEK_TEXT_MODELS", "deepseek-flash");
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
+      model: "deepseek-flash",
+      choices: [{
+        message: { content: "", reasoning_content: "private reasoning text" },
+        finish_reason: "length",
+      }],
+      usage: { prompt_tokens: 4390, completion_tokens: 1200, reasoning_tokens: 1200 },
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const logger = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(deepSeekProvider.complete({
+      modelId: "deepseek-flash",
+      question: "问题",
+      wikiPages: [],
+      sources: [],
+      maxOutputTokens: 1200,
+    })).rejects.toThrow("问答服务返回的数据不完整。");
+
+    expect(logger).toHaveBeenCalledWith("[admin-qa] DeepSeek provider request failed", {
+      kind: "incomplete-response",
+      status: 200,
+      statusText: "",
+      model: "deepseek-flash",
+      finishReason: "length",
+      hasContent: false,
+      contentLength: 0,
+      hasReasoningContent: true,
+      reasoningContentLength: "private reasoning text".length,
+      usage: { prompt_tokens: 4390, completion_tokens: 1200, reasoning_tokens: 1200 },
+    });
+    expect(JSON.stringify(logger.mock.calls)).not.toContain("private reasoning text");
   });
 });
