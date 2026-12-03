@@ -4,7 +4,7 @@ import { BookOpenText, BrainCircuit, Network, Settings2, UsersRound } from "luci
 const links = [
   { href: "/admin/readers", label: "账号管理", icon: UsersRound },
   { href: "/admin/articles", label: "文章管理", icon: BookOpenText },
-  { href: "/admin/ai", label: "AI 设置与问答", icon: BrainCircuit },
+  { href: "/admin/ai", label: "AI问答", icon: BrainCircuit },
   { href: "/admin/wiki", label: "Wiki 管理", icon: Network },
   { href: "/admin/settings", label: "系统设置", icon: Settings2 },
 ];

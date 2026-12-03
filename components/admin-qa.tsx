@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import type { QaMessage, QaSession } from "@/lib/qa/service";
 import { FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { toast } from "@/components/toast";
 
 type SessionSummary = Omit<QaSession, "messages">;
@@ -41,6 +42,7 @@ export function AdminQa({
   const [question, setQuestion] = useState(params.get("question") ?? "");
   const [modelId, setModelId] = useState(models[0] ?? "");
   const [busy, setBusy] = useState(false);
+  const [pendingRemoval, setPendingRemoval] = useState<SessionSummary>();
 
   async function selectSession(id: string) {
     setSelectedId(id);
@@ -79,15 +81,15 @@ export function AdminQa({
     } finally { setBusy(false); }
   }
 
-  async function removeSession() {
-    if (!selectedId) return;
+  async function removeSession(session: SessionSummary) {
     setBusy(true);
     try {
-      await requestJson(`/api/admin/qa/sessions/${selectedId}`, "DELETE");
-      const remaining = sessions.filter((session) => session.id !== selectedId);
+      await requestJson(`/api/admin/qa/sessions/${session.id}`, "DELETE");
+      const remaining = sessions.filter((current) => current.id !== session.id);
       setSessions(remaining);
       setMessages([]);
       setSelectedId(remaining[0]?.id ?? "");
+      setPendingRemoval(undefined);
       if (remaining[0]) await selectSession(remaining[0].id);
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : "无法删除问答会话。");
@@ -110,7 +112,7 @@ export function AdminQa({
       <section className="qa-conversation" aria-label="文章问答">
         <div className="qa-conversation-heading">
           <h2>{sessions.find((session) => session.id === selectedId)?.title ?? "新问答"}</h2>
-          {selectedId ? <button disabled={busy} onClick={() => void removeSession()} type="button">删除会话</button> : null}
+          {selectedId ? <button disabled={busy} onClick={() => setPendingRemoval(sessions.find((session) => session.id === selectedId))} type="button">删除会话</button> : null}
         </div>
         <div className="qa-messages" aria-live="polite">
           {messages.map((message) => <QaMessageView key={message.id} message={message} />)}
@@ -123,6 +125,15 @@ export function AdminQa({
           <div className="qa-form-footer"><span>{Array.from(question).length} / {questionMaxChars.toLocaleString("zh-CN")}</span><button disabled={busy || !question.trim() || Array.from(question).length > questionMaxChars} type="submit">{busy ? "处理中…" : "提问"}</button></div>
         </form>
       </section>
+      <ConfirmModal
+        busy={busy}
+        confirmLabel="确认删除"
+        message={pendingRemoval ? `确定删除问答会话“${pendingRemoval.title}”吗？此操作无法撤销。` : ""}
+        onCancel={() => setPendingRemoval(undefined)}
+        onConfirm={() => { if (pendingRemoval) void removeSession(pendingRemoval); }}
+        open={Boolean(pendingRemoval)}
+        title="删除问答会话"
+      />
     </div>
   );
 }

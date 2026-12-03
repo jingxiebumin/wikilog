@@ -19,7 +19,7 @@ export default async function AdminAiPage() {
   const sessions = settings.enabled ? await listAdminQaSessions(operator) : [];
   const firstSession = sessions[0] ? await getAdminQaSession(operator, sessions[0].id) : undefined;
   return (
-    <AdminLayout active="/admin/ai" description="管理问答功能和管理员会话。" title="AI 设置与问答">
+    <AdminLayout active="/admin/ai" description="管理问答功能和管理员会话。" title="AI问答">
       <AdminQa {...settings} initialMessages={firstSession?.messages ?? []} initialSessions={sessions} />
     </AdminLayout>
   );
