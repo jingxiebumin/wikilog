@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useSearchParams } from "next/navigation";
-import { ChevronDown, ChevronUp, Send, Trash2 } from "lucide-react";
+import { Send, Trash2 } from "lucide-react";
 import type { QaMessage, QaSession } from "@/lib/qa/service";
 import { FORM_SELECT_CLASS } from "@/components/ui/FormControls";
 import { Button } from "@/components/ui/Button";
@@ -169,8 +169,8 @@ export function AdminQa({
 }
 
 function QaMessageView({ message }: { message: QaMessage }) {
-  const [citationsExpanded, setCitationsExpanded] = useState(false);
   const pending = message.status === "queued" || message.status === "processing";
+  const citedArticles = [...new Map(message.citations.map((citation) => [citation.slug, citation])).values()];
   const statusText = message.status === "queued"
     ? "排队中…"
     : message.status === "processing"
@@ -189,17 +189,12 @@ function QaMessageView({ message }: { message: QaMessage }) {
           {message.status === "succeeded" || message.status === "refused"
             ? <p className="qa-answer m-0 whitespace-pre-wrap break-words">{message.answer}</p>
             : <p aria-live="polite" className={`qa-answer m-0 whitespace-pre-wrap break-words ${pending ? "" : "text-[#1B4332]"}`}>{statusText}</p>}
-          {message.citations.length > 0 ? <div>
-            <button aria-expanded={citationsExpanded} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-950/[0.04] border border-emerald-900/15 hover:bg-emerald-900/10 text-xs text-zinc-600 hover:text-[#1B4332] transition-colors cursor-pointer" onClick={() => setCitationsExpanded((expanded) => !expanded)} type="button">
-              <span>引用了 {message.citations.length} 篇站内文章片段</span>{citationsExpanded ? <ChevronUp aria-hidden="true" className="h-3.5 w-3.5" /> : <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />}
-            </button>
-            {citationsExpanded ? <div className="mt-2 space-y-2">
-              {message.citations.map((citation) => <blockquote className="qa-citation m-0 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3 py-2.5 text-xs text-zinc-600" key={citation.id}>
-                <a className="font-medium text-[#1B4332] hover:underline" href={citation.url}>{citation.title}</a><p className="m-1.5 mb-0 leading-relaxed">{citation.quote}</p>
-              </blockquote>)}
-            </div> : null}
+          {citedArticles.length > 0 ? <div className="qa-citations mt-2 text-[11px] text-zinc-400">
+            <p className="m-0">来源文章</p>
+            <ul aria-label="引用文章" className="m-0 mt-1 list-disc space-y-1 pl-5">
+              {citedArticles.map((citation) => <li key={citation.slug}><a className="font-medium text-[#1B4332] hover:underline" href={citation.url}>{citation.title}</a></li>)}
+            </ul>
           </div> : null}
-          {message.inputTokens !== null && message.outputTokens !== null ? <small className="qa-usage block text-[11px] text-zinc-400">输入 {message.inputTokens} · 输出 {message.outputTokens} tokens</small> : null}
         </div>
       </div>
     </article>

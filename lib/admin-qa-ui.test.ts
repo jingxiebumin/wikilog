@@ -72,3 +72,46 @@ describe("管理员问答会话删除", () => {
     expect(screen.getByRole("link", { name: "AI问答" })).toBeTruthy();
   });
 });
+
+describe("管理员问答引用文章", () => {
+  it("每篇文章只显示一个回答链接，不展示引用片段或折叠抽屉", () => {
+    render(createElement(AdminQa, {
+      enabled: true,
+      models: ["deepseek-chat"],
+      canSelectModel: false,
+      initialSessions: [session],
+      initialMessages: [{
+        id: "message-1",
+        question: "redis是什么",
+        answer: "Redis 是内存数据库。",
+        status: "succeeded",
+        modelId: "deepseek-chat",
+        inputTokens: 100,
+        outputTokens: 20,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        citations: [
+          { id: "citation-1", articleVersionId: "version-1", slug: "redis", title: "Redis 入门", url: "/articles/103", quote: "Redis 是内存数据库。" },
+          { id: "citation-2", articleVersionId: "version-1", slug: "redis", title: "Redis 入门", url: "/articles/103", quote: "Redis 支持丰富的数据结构。" },
+          { id: "citation-3", articleVersionId: "version-2", slug: "docker", title: "Docker 实战", url: "/articles/94", quote: "应用可以使用 Redis 缓存。" },
+        ],
+      }],
+    }));
+
+    const citationList = screen.getByRole("list", { name: "引用文章" });
+    expect(screen.getByText("来源文章")).toBeTruthy();
+    expect(citationList.parentElement?.className).toContain("mt-2");
+    expect(citationList.querySelectorAll("a")).toHaveLength(2);
+    expect(citationList.parentElement?.className).toContain("text-[11px]");
+    expect(citationList.parentElement?.className).toContain("text-zinc-400");
+    expect(screen.getAllByRole("link", { name: "Redis 入门" })).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Redis 入门" }).getAttribute("href")).toBe("/articles/103");
+    expect(screen.getByRole("link", { name: "Docker 实战" }).getAttribute("href")).toBe("/articles/94");
+    expect(citationList.textContent).not.toContain("Redis 是内存数据库。");
+    expect(citationList.textContent).not.toContain("Redis 支持丰富的数据结构。");
+    expect(citationList.textContent).not.toContain("应用可以使用 Redis 缓存。");
+    expect(screen.queryByRole("button", { name: /引用了/ })).toBeNull();
+    expect(screen.queryByText("输入")).toBeNull();
+    expect(screen.queryByText("输出")).toBeNull();
+    expect(screen.queryByText("tokens")).toBeNull();
+  });
+});
