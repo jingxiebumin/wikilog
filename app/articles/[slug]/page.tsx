@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ArrowUpRight, Bookmark, Clock3, Hash, MessageCircle } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bookmark, Clock3, MessageCircle } from "lucide-react";
 import { ArticleBody, getArticleHeadings, RichArticleBody } from "@/components/article-body";
 import { ArticleToc } from "@/components/article-toc";
 import { ArticleCard } from "@/components/article-card";
@@ -9,7 +9,7 @@ import { FavoriteButton } from "@/components/favorite-button";
 import { getCurrentSession } from "@/lib/auth/service";
 import { getAdminQaSettings } from "@/lib/qa";
 import { readerHasFavorite } from "@/lib/favorites/service";
-import { getCategoryBySlug, getPublishedArticle, listPublishedArticles, listTags } from "@/lib/public-content";
+import { getCategoryBySlug, getPublishedArticle, listPublishedArticles } from "@/lib/public-content";
 
 type ArticlePageProps = { params: Promise<{ slug: string }> };
 export const dynamic = "force-dynamic";
@@ -25,12 +25,10 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
   const article = await getPublishedArticle(slug);
   if (!article) notFound();
 
-  const [category, allArticles, tagOptions] = await Promise.all([
+  const [category, allArticles] = await Promise.all([
     getCategoryBySlug(article.category),
     listPublishedArticles(),
-    listTags(),
   ]);
-  const tagNames = new Map(tagOptions.map(({ slug, name }) => [slug, name]));
   const relatedArticles = [...new Map(allArticles
     .filter((item) => item.slug !== article.slug && item.category === article.category)
     .map((item) => [item.slug, item])).values()]
@@ -48,7 +46,7 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
   const bodyBlocks = Array.isArray(article.body)
     ? (article.body[0]?.type === "heading" && article.body[0].text === article.title ? article.body.slice(1) : article.body)
     : article.body;
-  const headings = Array.isArray(bodyBlocks) ? getArticleHeadings(bodyBlocks) : [];
+  const headings = getArticleHeadings(bodyBlocks);
   const session = await getCurrentSession();
   const qaSettings = session?.role === "admin" ? await getAdminQaSettings() : { enabled: false };
   const favorite = session && !session.passwordResetRequired
@@ -83,12 +81,6 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
           <aside className="article-aside sticky top-24 self-start space-y-4">
             <div className="space-y-4 rounded-2xl border border-white/65 bg-white/75 p-5 backdrop-blur-xl">
               <ArticleToc headings={headings} />
-              <div className="article-aside-keywords">
-                <span className="article-aside-label">本文关键词</span>
-                <div className="article-tag-list">
-                  {article.tags.map((tag) => <Link href={`/tags/${tag}`} key={tag}><Hash aria-hidden="true" size={12} />{tagNames.get(tag) ?? tag}</Link>)}
-                </div>
-              </div>
               <Link className="inline-flex items-center gap-1 text-zinc-600 transition-colors hover:text-[#1B4332]" href="/categories/engineering" rel="noopener noreferrer" target="_blank">
                 更多工程实践 <ArrowUpRight aria-hidden="true" size={14} />
               </Link>
@@ -111,7 +103,7 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
             </section>
           </aside>
           <div className="article-reading-card rounded-2xl border border-white/65 bg-white/75 p-8 shadow-sm backdrop-blur-xl md:p-10">
-            {Array.isArray(bodyBlocks) ? <ArticleBody blocks={bodyBlocks} /> : <RichArticleBody document={bodyBlocks} />}
+            {Array.isArray(bodyBlocks) ? <ArticleBody blocks={bodyBlocks} headings={headings} /> : <RichArticleBody document={bodyBlocks} headings={headings} />}
           </div>
         </div>
       </article>

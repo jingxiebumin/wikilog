@@ -1,26 +1,56 @@
 import type { ArticleBlock } from "@/lib/content";
-import type { RichTextBlock, RichTextDocument } from "@/lib/articles/rich-text";
+import type { RichTextBlock, RichTextDocument, RichTextInlineContent } from "@/lib/articles/rich-text";
 import type React from "react";
 import Image from "next/image";
 
 export type ArticleHeading = { id: string; text: string; level: 2 | 3 };
+type ArticleContentBlocks = ArticleBlock[] | RichTextDocument;
 
-export function getArticleHeadings(blocks: ArticleBlock[]): ArticleHeading[] {
-  const usedIds = new Map<string, number>();
-  return blocks.flatMap((block, index) => {
-    if (block.type !== "heading") return [];
-    const baseId = block.text
-      .toLocaleLowerCase("zh-CN")
-      .replace(/[^\p{L}\p{N}]+/gu, "-")
-      .replace(/^-|-$/g, "") || `section-${index + 1}`;
-    const count = (usedIds.get(baseId) ?? 0) + 1;
-    usedIds.set(baseId, count);
-    return [{ id: count === 1 ? baseId : `${baseId}-${count}`, text: block.text, level: block.level ?? 2 }];
-  });
+const inlineText = (content: RichTextInlineContent) => content.map(({ text }) => text).join("");
+
+function createHeadingId(text: string, fallbackIndex: number, usedIds: Set<string>): string {
+  const baseId = text
+    .trim()
+    .toLocaleLowerCase("zh-CN")
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-|-$/g, "") || `section-${fallbackIndex + 1}`;
+  let id = baseId;
+  let suffix = 2;
+  while (usedIds.has(id)) id = `${baseId}-${suffix++}`;
+  usedIds.add(id);
+  return id;
 }
 
-export function ArticleBody({ blocks }: { blocks: ArticleBlock[] }) {
-  const headings = getArticleHeadings(blocks);
+export function getArticleHeadings(content: ArticleContentBlocks): ArticleHeading[] {
+  const usedIds = new Set<string>();
+  const headings: ArticleHeading[] = [];
+  const addHeading = (text: string, level: 2 | 3, fallbackIndex: number) => {
+    headings.push({ id: createHeadingId(text, fallbackIndex, usedIds), text, level });
+  };
+
+  if (Array.isArray(content)) {
+    content.forEach((block, index) => {
+      if (block.type === "heading") addHeading(block.text, block.level ?? 2, index);
+    });
+    return headings;
+  }
+
+  let headingIndex = 0;
+  const visit = (blocks: RichTextBlock[]) => {
+    blocks.forEach((block) => {
+      if (block.type === "heading" && block.level !== 1) {
+        addHeading(inlineText(block.content), block.level, headingIndex++);
+      } else if (block.type === "blockquote") {
+        visit(block.content);
+      }
+    });
+  };
+  visit(content.blocks);
+  return headings;
+}
+
+export function ArticleBody({ blocks, headings: providedHeadings }: { blocks: ArticleBlock[]; headings?: ArticleHeading[] }) {
+  const headings = providedHeadings ?? getArticleHeadings(blocks);
   let headingIndex = 0;
   return (
     <div className="article-body space-y-5 text-[16px] leading-relaxed text-zinc-800">
@@ -47,7 +77,7 @@ export function ArticleBody({ blocks }: { blocks: ArticleBlock[] }) {
   );
 }
 
-function inlineNodes(content: { type: "text"; text: string; marks?: Array<"bold" | "italic" | "strike" | "code" | { type: "link"; href: string }> }[]) {
+function inlineNodes(content: RichTextInlineContent) {
   return content.map((item, index) => {
     let node: React.ReactNode = item.text;
     for (const mark of [...(item.marks ?? [])].reverse()) {
@@ -61,23 +91,34 @@ function inlineNodes(content: { type: "text"; text: string; marks?: Array<"bold"
   });
 }
 
-function RichTextNode({ block }: { block: RichTextBlock }) {
-  if (block.type === "paragraph") return <p>{inlineNodes(block.content)}</p>;
-  if (block.type === "heading") {
-    const Tag = block.level === 1 ? "h1" : block.level === 3 ? "h3" : "h2";
-    return <Tag>{inlineNodes(block.content)}</Tag>;
-  }
-  if (block.type === "bulletList" || block.type === "orderedList") {
-    const Tag = block.type === "bulletList" ? "ul" : "ol";
-    return <Tag>{block.items.map((item, index) => <li key={index}>{inlineNodes(item.content)}</li>)}</Tag>;
-  }
-  if (block.type === "blockquote") return <blockquote>{block.content.map((nested, index) => <RichTextNode block={nested} key={index} />)}</blockquote>;
-  if (block.type === "codeBlock") return <pre><code data-language={block.language}>{block.code}</code></pre>;
-  if (block.type !== "image") return null;
-  const src = block.source.kind === "managed" ? `/api/article-images/${encodeURIComponent(block.source.key)}` : block.source.url;
-  return <figure className="article-inline-image"><Image alt={block.alt} height={900} src={src} unoptimized width={1200} />{block.caption ? <figcaption>{block.caption}</figcaption> : null}</figure>;
+function renderRichTextBlocks(blocks: RichTextBlock[], headings: ArticleHeading[], initialHeadingIndex = 0): { nodes: React.ReactNode[]; nextHeadingIndex: number } {
+  let headingIndex = initialHeadingIndex;
+  const nodes = blocks.map((block, index) => {
+    if (block.type === "paragraph") return <p key={index}>{inlineNodes(block.content)}</p>;
+    if (block.type === "heading") {
+      const Tag = block.level === 1 ? "h1" : block.level === 3 ? "h3" : "h2";
+      const heading = block.level === 1 ? undefined : headings[headingIndex++];
+      return <Tag id={heading?.id} key={index}>{inlineNodes(block.content)}</Tag>;
+    }
+    if (block.type === "bulletList" || block.type === "orderedList") {
+      const Tag = block.type === "bulletList" ? "ul" : "ol";
+      return <Tag key={index}>{block.items.map((item, itemIndex) => <li key={itemIndex}>{inlineNodes(item.content)}</li>)}</Tag>;
+    }
+    if (block.type === "blockquote") {
+      const nested = renderRichTextBlocks(block.content, headings, headingIndex);
+      headingIndex = nested.nextHeadingIndex;
+      return <blockquote key={index}>{nested.nodes}</blockquote>;
+    }
+    if (block.type === "codeBlock") return <pre key={index}><code data-language={block.language}>{block.code}</code></pre>;
+    if (block.type !== "image") return null;
+    const src = block.source.kind === "managed" ? `/api/article-images/${encodeURIComponent(block.source.key)}` : block.source.url;
+    return <figure className="article-inline-image" key={index}><Image alt={block.alt} height={900} src={src} unoptimized width={1200} />{block.caption ? <figcaption>{block.caption}</figcaption> : null}</figure>;
+  });
+  return { nodes, nextHeadingIndex: headingIndex };
 }
 
-export function RichArticleBody({ document }: { document: RichTextDocument }) {
-  return <div className="article-body space-y-5 text-[16px] leading-relaxed text-zinc-800">{document.blocks.map((block, index) => <RichTextNode block={block} key={index} />)}</div>;
+export function RichArticleBody({ document, headings: providedHeadings }: { document: RichTextDocument; headings?: ArticleHeading[] }) {
+  const headings = providedHeadings ?? getArticleHeadings(document);
+  const rendered = renderRichTextBlocks(document.blocks, headings);
+  return <div className="article-body space-y-5 text-[16px] leading-relaxed text-zinc-800">{rendered.nodes}</div>;
 }
