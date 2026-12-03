@@ -118,7 +118,7 @@ export function AdminQa({
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto thin-scrollbar space-y-1.5 mt-3">
           {sessions.map((session) => (
-            <button aria-current={selectedId === session.id ? "page" : undefined} className={`qa-session-item flex w-full min-h-0 items-center justify-between gap-2 text-left text-sm ${selectedId === session.id ? "bg-emerald-900/12 text-[#1B4332] font-medium rounded-xl px-3 py-2.5 transition-colors" : "hover:bg-zinc-100/80 text-zinc-700 rounded-xl px-3 py-2.5 transition-colors"}`} key={session.id} onClick={() => void selectSession(session.id)} type="button">
+            <button aria-current={selectedId === session.id ? "page" : undefined} className={`qa-session-item flex w-full min-h-0 items-center justify-between gap-2 text-left text-sm ${selectedId === session.id ? "!border-0 !shadow-none bg-emerald-900/12 text-[#1B4332] font-medium rounded-xl px-3 py-2.5 transition-colors" : "hover:bg-zinc-100/80 text-zinc-700 rounded-xl px-3 py-2.5 transition-colors"}`} key={session.id} onClick={() => void selectSession(session.id)} type="button">
               <span className="min-w-0 truncate">{session.title}</span><time className="shrink-0 text-[11px] text-zinc-400">{new Date(session.updatedAt).toLocaleDateString("zh-CN")}</time>
             </button>
           ))}
