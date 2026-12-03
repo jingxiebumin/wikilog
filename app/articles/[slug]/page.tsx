@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ArrowUpRight, Clock3, Hash } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Bookmark, Clock3, Hash, MessageCircle } from "lucide-react";
 import { ArticleBody, getArticleHeadings, RichArticleBody } from "@/components/article-body";
 import { ArticleToc } from "@/components/article-toc";
 import { ArticleCard } from "@/components/article-card";
@@ -57,28 +57,29 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
 
   return (
     <div className="page article-page">
-      <Link className="back-link" href="/"><ArrowLeft aria-hidden="true" size={15} />所有文章</Link>
       <article>
-        <header className="article-header pb-8">
-          <p className="eyebrow"><span className={`eyebrow-dot tone-${category?.tone ?? "blue"}`} /> {category?.name ?? "文章"} / ARTICLE</p>
-          <h1>{article.title}</h1>
-          <p className="article-deck">{article.summary}</p>
-          <div className="article-byline">
-            <span className="byline-author"><span className="author-monogram">W</span><span>Wikilog 编辑</span></span>
-            <span className="byline-divider" aria-hidden="true" />
-            <time dateTime={article.publishedAt}>{article.publishedAt.replaceAll("-", ".")}</time>
-            <span className="byline-divider" aria-hidden="true" />
-            <span><Clock3 aria-hidden="true" size={14} />{article.readMinutes} 分钟</span>
-            {session && !session.passwordResetRequired
-              ? <FavoriteButton initialFavorite={favorite} slug={article.slug} />
-              : !session ? <Link className="favorite-login-link" href="/login">登录后收藏</Link> : null}
-            {session?.role === "admin" && !session.passwordResetRequired && qaSettings.enabled
-              ? <Link className="article-qa-link" href={`/admin/ai?question=${encodeURIComponent(`请基于《${article.title}》的原文回答：`)}`}>基于本文提问</Link>
-              : null}
-          </div>
-        </header>
+        <div className="max-w-[1200px] mx-auto px-6">
+          <Link className="back-link" href="/"><ArrowLeft aria-hidden="true" size={15} />所有文章</Link>
+          <header className="article-header pb-8">
+            <p className="eyebrow"><span className={`eyebrow-dot tone-${category?.tone ?? "blue"}`} /> {category?.name ?? "文章"} / ARTICLE</p>
+            <h1 className="mt-0 mb-4">{article.title}</h1>
+            <div className="article-byline flex flex-wrap items-center gap-3 text-xs text-zinc-500">
+              <span className="byline-author"><span className="author-monogram">W</span><span>Wikilog 编辑</span></span>
+              <span className="byline-divider" aria-hidden="true" />
+              <time dateTime={article.publishedAt}>{article.publishedAt.replaceAll("-", ".")}</time>
+              <span className="byline-divider" aria-hidden="true" />
+              <span><Clock3 aria-hidden="true" size={14} />{article.readMinutes} 分钟</span>
+              {session && !session.passwordResetRequired
+                ? <FavoriteButton initialFavorite={favorite} slug={article.slug} />
+                : !session ? <Link className="favorite-login-link inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200/90 bg-white/75 px-3 text-xs font-medium text-zinc-700 transition-colors hover:border-[#1B4332] hover:bg-[#ECFDF5] hover:text-[#1B4332]" href="/login">登录后收藏</Link> : null}
+              {session?.role === "admin" && !session.passwordResetRequired && qaSettings.enabled
+                ? <Link className="article-qa-link inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#1B4332]/25 bg-emerald-900/10 px-3 text-xs font-medium text-[#1B4332] transition-colors hover:border-[#1B4332] hover:bg-[#1B4332] hover:text-white" href={`/admin/ai?question=${encodeURIComponent(`请基于《${article.title}》的原文回答：`)}`}><MessageCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />基于本文提问</Link>
+                : null}
+            </div>
+          </header>
+        </div>
 
-        <div className="article-reading-layout mx-auto grid max-w-[1200px] grid-cols-1 items-start gap-6 px-6 lg:grid-cols-[260px_minmax(0,1fr)]">
+        <div className="article-reading-layout max-w-[1200px] mx-auto px-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
           <aside className="article-aside sticky top-24 self-start space-y-4">
             <div className="space-y-4 rounded-2xl border border-white/65 bg-white/75 p-5 backdrop-blur-xl">
               <ArticleToc headings={headings} />
@@ -96,10 +97,13 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
               <h2 className="mb-3 text-sm font-semibold text-gray-900" id="article-recommendations-heading">相关推荐</h2>
               <ul className="m-0 list-none p-0">
                 {recommendedArticles.map((item) => (
-                  <li key={item.slug}>
-                    <Link className="group block border-b border-zinc-200/60 py-2 last:border-none" href={`/articles/${item.slug}`} rel="noopener noreferrer" target="_blank">
-                      <span className="line-clamp-2 text-[13px] leading-snug text-zinc-700 transition-colors group-hover:text-[#1B4332]">{item.title}</span>
-                      <time className="mt-1 block text-[11px] text-zinc-400" dateTime={item.publishedAt}>{item.publishedAt.replaceAll("-", ".")}</time>
+                  <li className="min-w-0" key={item.slug}>
+                    <Link className="group block min-w-0 border-b border-zinc-200/60 py-2.5 last:border-none" href={`/articles/${item.slug}`} rel="noopener noreferrer" target="_blank">
+                      <span className="block w-full truncate text-[13px] font-medium text-zinc-800 transition-colors group-hover:text-emerald-600" title={item.title}>{item.title}</span>
+                      <span className="mt-1 flex items-center gap-3 text-[11px] text-zinc-400">
+                        <time dateTime={item.publishedAt}>{item.publishedAt.replaceAll("-", ".")}</time>
+                        <span className="inline-flex items-center gap-1"><Bookmark aria-hidden="true" className="h-3 w-3 shrink-0" /><span>{item.favoriteCount ?? 0}</span></span>
+                      </span>
                     </Link>
                   </li>
                 ))}
