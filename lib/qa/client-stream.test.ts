@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { readQaStream } from "./client-stream";
+
+const start = { type: "start", messageId: "message", sessionId: "session" };
+const done = { type: "done", messageId: "message", sessionId: "session", status: "succeeded", answer: "最终回答", citations: [], inputTokens: 2, outputTokens: 3 };
+function frame(event: Record<string, unknown>) { return `event: ${event.type}\r\ndata: ${JSON.stringify(event)}\r\n\r\n`; }
+function response(text: string) {
+  const bytes = new TextEncoder().encode(text);
+  return new Response(new ReadableStream<Uint8Array>({
+    start(controller) { for (let i = 0; i < bytes.length; i += 2) controller.enqueue(bytes.slice(i, i + 2)); controller.close(); },
+  }), { headers: { "content-type": "text/event-stream" } });
+}
+async function collect(value: Response) {
+  const events = [];
+  for await (const event of readQaStream(value, new AbortController().signal)) events.push(event);
+  return events;
+}
+
+describe("browser Q&A SSE decoding", () => {
+  it("handles UTF-8 and CRLF data split across packets and only returns safe protocol fields", async () => {
+    const events = await collect(response(frame(start) + ':heartbeat\r\n\r\n' + frame({ type: "reasoning", state: "started", reasoning_content: "private" })
+      + frame({ type: "delta", content: "安全增量" }) + frame(done)));
+    expect(events).toEqual([start, { type: "reasoning", state: "started" }, { type: "delta", content: "安全增量" }, done]);
+    expect(JSON.stringify(events)).not.toContain("private");
+  });
+
+  it("requires a complete terminal event and matching message identity", async () => {
+    await expect(collect(response(frame(start) + frame({ type: "delta", content: "部分" })))).rejects.toThrow("连接已中断");
+    await expect(collect(response(frame(start) + frame({ ...done, messageId: "another-message" })))).rejects.toThrow();
+    await expect(collect(response(frame(done)))).rejects.toThrow();
+  });
+
+  it("never returns server error messages or non-SSE error bodies as display text", async () => {
+    const events = await collect(response(frame(start) + frame({ type: "error", code: "UNKNOWN_PRIVATE_CODE", message: "secret trace" })));
+    expect(events.at(-1)).toMatchObject({ type: "error", message: "问答暂时无法完成，请稍后重试。" });
+    await expect(collect(new Response("secret trace", { status: 500 }))).rejects.toThrow("问答暂时无法完成");
+    await expect(collect(new Response("secret trace", { status: 404 }))).rejects.toThrow("没有问答权限");
+  });
+
+  it("rejects arbitrary model URLs and malformed done events", async () => {
+    await expect(collect(response(frame(start) + frame({ ...done, citations: [{ articleVersionId: "v", slug: "s", title: "x", url: "javascript:alert(1)", quote: "x" }] })))).rejects.toThrow();
+    await expect(collect(response(frame(start) + frame({ type: "done", answer: "x" })))).rejects.toThrow();
+  });
+});

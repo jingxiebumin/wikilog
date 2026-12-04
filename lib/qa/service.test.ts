@@ -21,6 +21,7 @@ const dependencies = (overrides: Partial<Parameters<typeof createQaService>[0]> 
     getSession: vi.fn(async () => undefined),
     listSessions: vi.fn(async () => []),
     deleteSession: vi.fn(async () => undefined),
+    updateThinkingMode: vi.fn(async () => true),
     searchPublishedSources,
     findPublishedSources,
     waitForTurn: vi.fn(async () => true),
@@ -43,6 +44,16 @@ const dependencies = (overrides: Partial<Parameters<typeof createQaService>[0]> 
 };
 
 describe("admin article Q&A service", () => {
+  it("rejects session setting updates for inactive admins and disabled Q&A", async () => {
+    const { service, repository } = dependencies();
+    await expect(service.updateThinkingMode({ ...admin(), status: "disabled" } as Session, "session", "enabled")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(service.updateThinkingMode({ ...admin(), passwordResetRequired: true }, "session", "enabled")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(service.updateThinkingMode(undefined, "session", "enabled")).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+    expect(repository.updateThinkingMode).not.toHaveBeenCalled();
+    const disabled = dependencies({ enabled: false });
+    await expect(disabled.service.updateThinkingMode(admin(), "session", "enabled")).rejects.toMatchObject({ code: "DATABASE_UNAVAILABLE" });
+    expect(disabled.repository.updateThinkingMode).not.toHaveBeenCalled();
+  });
   it("uses a small Wiki context and only its verified article-version sources first", async () => {
     const { service, wikiSearch, findPublishedSources, searchPublishedSources, complete } = dependencies();
     const source = {

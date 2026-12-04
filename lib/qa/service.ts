@@ -53,6 +53,7 @@ export type QaRepository = {
   getSession(adminId: string, sessionId: string): Promise<QaSession | undefined>;
   listSessions(adminId: string): Promise<Omit<QaSession, "messages">[]>;
   deleteSession(adminId: string, sessionId: string): Promise<void>;
+  updateThinkingMode(adminId: string, sessionId: string, thinkingMode: QaThinkingMode): Promise<boolean>;
   searchPublishedSources(query: string, limit: number, maxCharacters?: number): Promise<QaSource[]>;
   findPublishedSources(articleVersionIds: string[], query: string, limit: number, maxCharacters?: number): Promise<QaSource[]>;
   waitForTurn(input: { adminId: string; sessionId: string; submissionSequence: number; timeoutMs?: number; signal?: AbortSignal }): Promise<boolean>;
@@ -383,6 +384,15 @@ export function createQaService(input: {
         // Also runs when the response consumer calls return() at a yield boundary.
         if (!settled) await settleFailure("failed");
       }
+    },
+
+    async updateThinkingMode(session: Session | undefined, sessionId: string, thinkingMode: unknown) {
+      const admin = requireAdmin(session);
+      const runtime = await resolveRuntime();
+      requireEnabled(runtime.available);
+      if (thinkingMode !== "enabled" && thinkingMode !== "disabled") throw new AuthError("INVALID_INPUT", "思考模式无效。");
+      if (!await repository.updateThinkingMode(admin.id, sessionId, thinkingMode)) throw new AuthError("NOT_FOUND", "问答会话不存在。");
+      return { thinkingMode };
     },
 
     async getSession(session: Session | undefined, sessionId: string) {

@@ -3,13 +3,17 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { Send, Trash2 } from "lucide-react";
-import type { QaMessage, QaSession } from "@/lib/qa/service";
+import type { QaMessage, QaSession, QaThinkingMode } from "@/lib/qa/service";
 import { FORM_SELECT_CLASS } from "@/components/ui/FormControls";
 import { Button } from "@/components/ui/Button";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { toast } from "@/components/toast";
 
+import { QaClientStreamError, qaStreamErrorMessage, readQaStream } from "@/lib/qa/client-stream";
+
 type SessionSummary = Omit<QaSession, "messages">;
+type UiStatus = "queued" | "thinking" | "generating" | "succeeded" | "refused" | "failed" | "timed_out" | "cancelled";
+type UiMessage = QaMessage & { uiStatus?: UiStatus; errorText?: string };
 
 async function requestJson<T>(url: string, method = "GET", body?: Record<string, string>): Promise<T> {
   const response = await fetch(url, {
@@ -25,6 +29,7 @@ async function requestJson<T>(url: string, method = "GET", body?: Record<string,
 export function AdminQa({
   enabled,
   questionMaxChars = 2000,
+  defaultThinkingMode = "disabled",
   models,
   canSelectModel,
   initialSessions,
@@ -32,6 +37,7 @@ export function AdminQa({
 }: {
   enabled: boolean;
   questionMaxChars?: number;
+  defaultThinkingMode?: QaThinkingMode;
   models: string[];
   canSelectModel: boolean;
   initialSessions: SessionSummary[];
@@ -40,10 +46,21 @@ export function AdminQa({
   const params = useSearchParams();
   const [sessions, setSessions] = useState(initialSessions);
   const [selectedId, setSelectedId] = useState(initialSessions[0]?.id ?? "");
-  const [messages, setMessages] = useState<QaMessage[]>(initialMessages);
+  const [messages, setMessages] = useState<UiMessage[]>(initialMessages);
   const [question, setQuestion] = useState(params.get("question") ?? "");
   const [modelId, setModelId] = useState(models[0] ?? "");
   const [busy, setBusy] = useState(false);
+  const [thinkingMode, setThinkingMode] = useState<QaThinkingMode>(initialSessions[0]?.thinkingMode ?? defaultThinkingMode);
+  const [generating, setGenerating] = useState(false);
+  const [modeSaving, setModeSaving] = useState(false);
+  const locked = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const submissionSequence = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; abortRef.current?.abort(); };
+  }, []);
   const [pendingRemoval, setPendingRemoval] = useState<SessionSummary>();
   const messagesRef = useRef<HTMLDivElement>(null);
 
@@ -55,44 +72,134 @@ export function AdminQa({
     return () => window.cancelAnimationFrame(frame);
   }, [messages, selectedId]);
 
-  async function selectSession(id: string) {
+  async function loadSession(id: string) {
+    const result = await requestJson<{ session: QaSession }>(`/api/admin/qa/sessions/${id}`);
+    if (!mounted.current) return;
     setSelectedId(id);
-    if (!id) { setMessages([]); return; }
-    try {
-      const result = await requestJson<{ session: QaSession }>(`/api/admin/qa/sessions/${id}`);
-      setMessages(result.session.messages);
-    } catch (caught) {
-      toast.error(caught instanceof Error ? caught.message : "无法读取问答会话。");
-    }
+    setMessages(result.session.messages);
+    setThinkingMode(result.session.thinkingMode ?? defaultThinkingMode);
+    setSessions((current) => current.map((item) => item.id === id ? { ...item, thinkingMode: result.session.thinkingMode } : item));
   }
 
-  async function createSession() {
+  async function selectSession(id: string) {
+    if (locked.current) return;
+    locked.current = true;
+    setBusy(true);
+    try { await loadSession(id); }
+    catch { toast.error("无法读取问答会话，请稍后重试。"); }
+    finally { locked.current = false; if (mounted.current) setBusy(false); }
+  }
+
+  function createSession() {
+    if (locked.current) return;
     setSelectedId("");
     setMessages([]);
+    setThinkingMode(defaultThinkingMode);
+  }
+
+  async function changeThinkingMode(enabled: boolean) {
+    if (locked.current) return;
+    const next = enabled ? "enabled" : "disabled";
+    if (!selectedId) { setThinkingMode(next); return; }
+    locked.current = true;
+    setBusy(true);
+    setModeSaving(true);
+    try {
+      const saved = await requestJson<{ thinkingMode: QaThinkingMode }>(`/api/admin/qa/sessions/${selectedId}`, "PATCH", { thinkingMode: next });
+      if (!mounted.current) return;
+      setThinkingMode(saved.thinkingMode);
+      setSessions((current) => current.map((item) => item.id === selectedId ? { ...item, thinkingMode: saved.thinkingMode } : item));
+    } catch { toast.error("深度思考设置保存失败，请重试。"); }
+    finally { locked.current = false; if (mounted.current) { setBusy(false); setModeSaving(false); } }
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!question.trim()) return;
+    if (locked.current || !question.trim() || Array.from(question).length > questionMaxChars) return;
+    locked.current = true;
     setBusy(true);
+    setGenerating(true);
+    const abort = new AbortController();
+    abortRef.current = abort;
+    const localId = `pending-${++submissionSequence.current}`;
+    const submittedQuestion = question.trim();
+    let messageId = localId;
+    let sessionId = selectedId;
+    let terminal = false;
+    let received = "";
+    let shown = 0;
+    const update = (patch: Partial<UiMessage>) => {
+      if (!mounted.current) return;
+      setMessages((current) => current.map((message) => message.id === localId || message.id === messageId ? { ...message, ...patch } : message));
+    };
+    setMessages((current) => [...current, { id: localId, question: submittedQuestion, answer: "", status: "queued", uiStatus: "queued",
+      modelId, thinkingMode, citations: [], inputTokens: null, outputTokens: null, createdAt: new Date().toISOString() }]);
+    // Drain accumulated safe answer deltas in small batches, independent of network packet size.
+    const timer = window.setInterval(() => {
+      const characters = Array.from(received);
+      if (shown >= characters.length) return;
+      shown = Math.min(characters.length, shown + Math.max(1, Math.ceil((characters.length - shown) / 12)));
+      update({ answer: characters.slice(0, shown).join("") });
+    }, 24);
     try {
-      const result = await requestJson<{ sessionId: string }>(
-        selectedId ? `/api/admin/qa/sessions/${selectedId}/messages` : "/api/admin/qa/sessions",
-        "POST",
-        { question, ...(modelId ? { modelId } : {}) },
-      );
-      const sessionId = result.sessionId;
-      if (!selectedId) setSelectedId(sessionId);
-      setQuestion("");
-      await selectSession(sessionId);
-      const updated = await requestJson<{ sessions: SessionSummary[] }>("/api/admin/qa/sessions");
-      setSessions(updated.sessions);
-    } catch (caught) {
-      toast.error(caught instanceof Error ? caught.message : "问答暂时无法完成。");
-    } finally { setBusy(false); }
+      const response = await fetch(sessionId ? `/api/admin/qa/sessions/${sessionId}/messages` : "/api/admin/qa/sessions", {
+        method: "POST", headers: { Accept: "text/event-stream", "Content-Type": "application/json" },
+        body: JSON.stringify({ question: submittedQuestion, thinkingMode, ...(modelId ? { modelId } : {}) }), signal: abort.signal,
+      });
+      for await (const event of readQaStream(response, abort.signal)) {
+        if (event.type === "start") {
+          sessionId = event.sessionId;
+          messageId = event.messageId;
+          update({ id: messageId });
+          setSelectedId(sessionId);
+          setQuestion("");
+          setSessions((current) => {
+            const existing = current.find((item) => item.id === sessionId);
+            const now = new Date().toISOString();
+            return [{ ...(existing ?? { id: sessionId, title: submittedQuestion.slice(0, 80), createdAt: now }), thinkingMode, updatedAt: now }, ...current.filter((item) => item.id !== sessionId)];
+          });
+        } else if (event.type === "reasoning") {
+          update({ status: "processing", uiStatus: event.state === "started" && !received ? "thinking" : "generating" });
+        } else if (event.type === "delta") {
+          received += event.content;
+          update({ status: "processing", uiStatus: "generating" });
+        } else if (event.type === "done") {
+          terminal = true;
+          window.clearInterval(timer);
+          update({ id: event.messageId, status: event.status, uiStatus: event.status, answer: event.answer,
+            citations: event.citations.map((citation, index) => ({ ...citation, id: `${event.messageId}-${index}` })),
+            inputTokens: event.inputTokens, outputTokens: event.outputTokens });
+        } else if (event.type === "error") {
+          terminal = true;
+          window.clearInterval(timer);
+          update({ status: event.code === "TIMEOUT" ? "timed_out" : "failed", uiStatus: event.code === "TIMEOUT" ? "timed_out" : "failed",
+            answer: null, citations: [], errorText: qaStreamErrorMessage(event.code) });
+        } else if (event.type === "cancelled") {
+          terminal = true;
+          window.clearInterval(timer);
+          update({ status: "failed", uiStatus: "cancelled", answer: null, citations: [] });
+        }
+      }
+    } catch (error) {
+      if (!terminal) {
+        const cancelled = abort.signal.aborted;
+        update({ status: "failed", uiStatus: cancelled ? "cancelled" : "failed", answer: null, citations: [],
+          errorText: cancelled ? undefined : error instanceof QaClientStreamError ? qaStreamErrorMessage(error.code) : "连接已中断，回答未完成，请主动重试。" });
+      }
+    } finally {
+      window.clearInterval(timer);
+      abortRef.current = null;
+      if (mounted.current) {
+        setGenerating(false);
+        setBusy(false);
+      }
+      locked.current = false;
+    }
   }
 
   async function removeSession(session: SessionSummary) {
+    if (locked.current) return;
+    locked.current = true;
     setBusy(true);
     try {
       await requestJson(`/api/admin/qa/sessions/${session.id}`, "DELETE");
@@ -101,10 +208,11 @@ export function AdminQa({
       setMessages([]);
       setSelectedId(remaining[0]?.id ?? "");
       setPendingRemoval(undefined);
-      if (remaining[0]) await selectSession(remaining[0].id);
+      if (remaining[0]) await loadSession(remaining[0].id);
+      else setThinkingMode(defaultThinkingMode);
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : "无法删除问答会话。");
-    } finally { setBusy(false); }
+    } finally { locked.current = false; setBusy(false); }
   }
 
   if (!enabled) return <p className="qa-disabled p-5 rounded-xl bg-emerald-950/[0.03] border border-zinc-200/70 text-sm text-zinc-600" role="status">问答功能当前关闭。</p>;
@@ -118,7 +226,7 @@ export function AdminQa({
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto thin-scrollbar space-y-1.5 mt-3">
           {sessions.map((session) => (
-            <button aria-current={selectedId === session.id ? "page" : undefined} className={`qa-session-item flex w-full min-h-0 items-center justify-between gap-2 text-left text-sm ${selectedId === session.id ? "!border-0 !shadow-none bg-emerald-900/12 text-[#1B4332] font-medium rounded-xl px-3 py-2.5 transition-colors" : "hover:bg-zinc-100/80 text-zinc-700 rounded-xl px-3 py-2.5 transition-colors"}`} key={session.id} onClick={() => void selectSession(session.id)} type="button">
+            <button aria-current={selectedId === session.id ? "page" : undefined} className={`qa-session-item flex w-full min-h-0 items-center justify-between gap-2 text-left text-sm ${selectedId === session.id ? "!border-0 !shadow-none bg-emerald-900/12 text-[#1B4332] font-medium rounded-xl px-3 py-2.5 transition-colors" : "hover:bg-zinc-100/80 text-zinc-700 rounded-xl px-3 py-2.5 transition-colors"}`} key={session.id} disabled={busy} onClick={() => void selectSession(session.id)} type="button">
               <span className="min-w-0 truncate">{session.title}</span><time className="shrink-0 text-[11px] text-zinc-400">{new Date(session.updatedAt).toLocaleDateString("zh-CN")}</time>
             </button>
           ))}
@@ -135,10 +243,12 @@ export function AdminQa({
           {messages.length === 0 ? <p className="qa-empty text-xs text-zinc-400">选择或新建一个会话</p> : null}
         </div>
         <form className="qa-form shrink-0 pt-3 mt-2 border-t border-zinc-200/80" onSubmit={submit}>
-          {canSelectModel ? <label className="mb-2 flex items-center justify-end gap-2 text-xs text-zinc-500"><span>模型</span><select className={`${FORM_SELECT_CLASS} h-8 w-auto min-w-36 text-xs`} onChange={(event) => setModelId(event.target.value)} value={modelId}>{models.map((model) => <option key={model} value={model}>{model}</option>)}</select></label> : null}
+          <label className="mb-2 flex items-center gap-2 text-xs text-zinc-600"><input aria-label="深度思考" type="checkbox" checked={thinkingMode === "enabled"} disabled={busy} onChange={(event) => void changeThinkingMode(event.target.checked)} />深度思考{modeSaving ? <span role="status">保存中…</span> : null}</label>
+          {canSelectModel ? <label className="mb-2 flex items-center justify-end gap-2 text-xs text-zinc-500"><span>模型</span><select className={`${FORM_SELECT_CLASS} h-8 w-auto min-w-36 text-xs`} disabled={busy} onChange={(event) => setModelId(event.target.value)} value={modelId}>{models.map((model) => <option key={model} value={model}>{model}</option>)}</select></label> : null}
           <div className="flex items-end gap-2.5">
             <textarea aria-label="问题" className="flex-1 min-h-[38px] max-h-[96px] rounded-xl border border-zinc-300 bg-white/95 px-3.5 py-2 text-sm leading-snug text-gray-900 placeholder:text-zinc-400 focus:border-[#1B4332] focus:ring-2 focus:ring-[#1B4332]/15 focus:outline-none resize-none thin-scrollbar" maxLength={questionMaxChars} onChange={(event) => setQuestion(event.target.value)} onKeyDown={handleQuestionKeyDown} placeholder="输入你的问题…" rows={1} value={question} />
             <Button className="h-9 shrink-0 px-4" disabled={busy || !question.trim() || Array.from(question).length > questionMaxChars} icon={<Send aria-hidden="true" className="h-4 w-4" />} type="submit" variant="primary">{busy ? "处理中…" : "提问"}</Button>
+            {generating ? <Button onClick={() => abortRef.current?.abort()} type="button" variant="neutral">取消生成</Button> : null}
           </div>
           <div className="mt-1.5 flex items-center justify-between gap-3 text-[11px] text-zinc-400">
             <span>回答仅基于已发布文章和已发布页面；证据不足时会明确说明。</span>
@@ -168,16 +278,14 @@ export function AdminQa({
   }
 }
 
-function QaMessageView({ message }: { message: QaMessage }) {
-  const pending = message.status === "queued" || message.status === "processing";
+function QaMessageView({ message }: { message: UiMessage }) {
+  const status: UiStatus = message.uiStatus ?? (message.status === "processing" ? "generating" : message.status);
+  const pending = status === "queued" || status === "thinking" || status === "generating";
   const citedArticles = [...new Map(message.citations.map((citation) => [citation.slug, citation])).values()];
-  const statusText = message.status === "queued"
-    ? "排队中…"
-    : message.status === "processing"
-      ? "正在生成…"
-      : message.status === "timed_out"
-        ? "请求超时，可主动重试。"
-        : "请求未完成，可主动重试。";
+  const statusText = {
+    queued: "排队中…", thinking: "正在思考…", generating: "正在生成…", succeeded: "成功", refused: "拒答",
+    failed: "请求失败，请主动重试。", timed_out: "请求超时，请主动重试。", cancelled: "已取消生成，可重新提问。",
+  }[status];
 
   return (
     <article className="qa-message space-y-3">
@@ -186,9 +294,9 @@ function QaMessageView({ message }: { message: QaMessage }) {
       </div>
       <div className="flex justify-start">
         <div className="qa-answer-card max-w-[88%] rounded-2xl rounded-tl-sm bg-white/95 border border-zinc-200/80 p-4 shadow-2xs text-sm text-zinc-800 leading-relaxed space-y-3">
-          {message.status === "succeeded" || message.status === "refused"
-            ? <p className="qa-answer m-0 whitespace-pre-wrap break-words">{message.answer}</p>
-            : <p aria-live="polite" className={`qa-answer m-0 whitespace-pre-wrap break-words ${pending ? "" : "text-[#1B4332]"}`}>{statusText}</p>}
+          <p role="status" className="m-0 text-xs text-zinc-500">{message.errorText ?? statusText}</p>
+          {((status === "succeeded" || status === "refused" || pending) && message.answer)
+            ? <p className="qa-answer m-0 whitespace-pre-wrap break-words">{message.answer}</p> : null}
           {citedArticles.length > 0 ? <div className="qa-citations mt-2 text-[11px] text-zinc-400">
             <p className="m-0">来源文章</p>
             <ul aria-label="引用文章" className="m-0 mt-1 list-disc space-y-1 pl-5">

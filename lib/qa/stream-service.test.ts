@@ -11,6 +11,7 @@ const answer = { answer: "事务保证一致性。", refused: false, evidence_su
 function fixture(stream: NonNullable<QaProvider["stream"]>) {
   const repository: QaRepository = {
     getSession: vi.fn(async () => undefined), listSessions: vi.fn(async () => []), deleteSession: vi.fn(async () => undefined),
+    updateThinkingMode: vi.fn(async () => true),
     beginQuestion: vi.fn(async () => ({ allowed: true, messageId: "message", sessionId: "session" })),
     waitForTurn: vi.fn(async () => true), searchPublishedSources: vi.fn(async () => [source]), findPublishedSources: vi.fn(async () => []),
     settleQuestion: vi.fn(async () => true),

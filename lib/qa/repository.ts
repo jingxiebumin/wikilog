@@ -170,6 +170,15 @@ export const qaRepository: QaRepository = {
     await database().query("DELETE FROM qa_sessions WHERE id = $1 AND admin_id = $2", [sessionId, adminId]);
   },
 
+  async updateThinkingMode(adminId, sessionId, thinkingMode) {
+    const result = await database().query(`
+      UPDATE qa_sessions SET thinking_mode = $3, updated_at = now()
+      WHERE id = $1 AND admin_id = $2 AND del_flag = false
+      RETURNING id
+    `, [sessionId, adminId, thinkingMode]);
+    return result.rowCount === 1;
+  },
+
   async searchPublishedSources(query, limit, maxCharacters) {
     return findRelevantPublishedSources(query, limit, undefined, maxCharacters);
   },
