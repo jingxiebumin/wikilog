@@ -26,7 +26,6 @@ describe("DeepSeek provider", () => {
       question: "事务有什么特性？",
       wikiPages: [{ slug: "transactions", title: "数据库事务", body: "事务是一组数据库操作的组织方式。" }],
       sources: [{ articleVersionId: "version-id", slug: "db", title: "数据库", url: "/articles/db", contentText: "事务具备原子性。" }],
-      maxOutputTokens: 1200,
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -37,6 +36,8 @@ describe("DeepSeek provider", () => {
     expect(JSON.stringify(result)).not.toContain("server-secret");
     expect(result).toMatchObject({ inputTokens: 31, outputTokens: 9, citations: [{ sourceId: "version-id" }] });
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body.max_tokens).toBeUndefined();
+    expect(body.thinking).toEqual({ type: "disabled" });
     expect(body.messages[1].content).toContain("数据库事务");
     expect(body.messages[1].content).toContain("事务具备原子性");
   });
@@ -56,7 +57,6 @@ describe("DeepSeek provider", () => {
       question: "question-private",
       wikiPages: [],
       sources: [{ articleVersionId: "version", slug: "article", title: "title", url: "/articles/article", contentText: "article-private" }],
-      maxOutputTokens: 1200,
     })).rejects.toThrow("问答服务暂时不可用。");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(logger).toHaveBeenCalledWith("[admin-qa] DeepSeek provider request failed", {
@@ -82,7 +82,6 @@ describe("DeepSeek provider", () => {
       question: "question-private",
       wikiPages: [],
       sources: [],
-      maxOutputTokens: 1200,
     })).rejects.toThrow("问答服务暂时不可用。");
 
     expect(logger).toHaveBeenCalledWith("[admin-qa] DeepSeek provider request failed", {
@@ -112,7 +111,6 @@ describe("DeepSeek provider", () => {
       question: "问题",
       wikiPages: [],
       sources: [],
-      maxOutputTokens: 1200,
     })).rejects.toThrow("问答服务返回的数据不完整。");
 
     expect(logger).toHaveBeenCalledWith("[admin-qa] DeepSeek provider request failed", {
@@ -128,5 +126,21 @@ describe("DeepSeek provider", () => {
       usage: { prompt_tokens: 4390, completion_tokens: 1200, reasoning_tokens: 1200 },
     });
     expect(JSON.stringify(logger.mock.calls)).not.toContain("private reasoning text");
+  });
+
+  it("suppresses provider diagnostics when the server setting is disabled", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "server-secret");
+    vi.stubEnv("DEEPSEEK_TEXT_MODELS", "deepseek-chat");
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 500 })));
+    const logger = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(deepSeekProvider.complete({
+      modelId: "deepseek-chat",
+      question: "private question",
+      wikiPages: [],
+      sources: [],
+      diagnosticsEnabled: false,
+    })).rejects.toThrow("问答服务暂时不可用。");
+    expect(logger).not.toHaveBeenCalled();
   });
 });

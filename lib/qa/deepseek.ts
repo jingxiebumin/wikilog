@@ -29,7 +29,8 @@ function redactDiagnosticText(value: string, apiKey: string, privateValues: stri
     : redacted;
 }
 
-function logProviderFailure(details: Record<string, unknown>): void {
+function logProviderFailure(details: Record<string, unknown>, enabled: boolean): void {
+  if (!enabled) return;
   console.error("[admin-qa] DeepSeek provider request failed", details);
 }
 
@@ -57,7 +58,7 @@ export const deepSeekProvider: QaProvider = {
         hasApiKey: Boolean(config.apiKey),
         modelId: input.modelId,
         allowedModelIds: config.modelIds,
-      });
+      }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
       throw new Error("问答服务配置无效。");
     }
     let response: Response;
@@ -70,12 +71,12 @@ export const deepSeekProvider: QaProvider = {
         },
         body: JSON.stringify({
           model: input.modelId,
-          max_tokens: input.maxOutputTokens,
           response_format: { type: "json_object" },
+          thinking: { type: input.thinkingMode ?? "disabled" },
           messages: [
             {
               role: "system",
-                content: `你是文章问答助手。Wiki 页面只用于整理主题和定位内容，文章原文才是事实依据。只根据给定文章原文回答，可以简洁转述或归纳，但每项事实都必须得到引用原文支持；证据不足时拒答。输出 JSON 对象：answer 是不超过 ${input.answerMaxChars ?? 800} 个中文字的直接回答；refused 为布尔值；evidence_supported 只有在引用原文确实支持回答中的每项事实时才为 true；citations 为数组，每项包含 sourceId（文章版本 ID）和 quote（逐字摘录且能支持回答的原文片段）。不要输出 URL，不要使用给定原文之外的知识。`,
+                content: "你是文章问答助手。Wiki 页面只用于整理主题和定位内容，文章原文才是事实依据。只根据给定文章原文回答，可以简洁转述或归纳，但每项事实都必须得到引用原文支持；证据不足时拒答。输出 JSON 对象：answer 是直接回答；refused 为布尔值；evidence_supported 只有在引用原文确实支持回答中的每项事实时才为 true；citations 为数组，每项包含 sourceId（文章版本 ID）和 quote（逐字摘录且能支持回答的原文片段）。不要输出 URL，不要使用给定原文之外的知识。",
             },
             {
               role: "user",
@@ -103,7 +104,7 @@ export const deepSeekProvider: QaProvider = {
         errorName: error instanceof Error ? error.name : typeof error,
         errorMessage: redactDiagnosticText(error instanceof Error ? error.message : String(error), config.apiKey, privateRequestValues),
         ...(typeof errorCode === "string" ? { errorCode } : {}),
-      });
+      }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
       if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
         const timeout = new Error("问答请求超时。");
         timeout.name = "TimeoutError";
@@ -117,7 +118,7 @@ export const deepSeekProvider: QaProvider = {
         status: response.status,
         statusText: response.statusText,
         errorMessage: redactDiagnosticText(error instanceof Error ? error.message : String(error), config.apiKey, privateRequestValues),
-      });
+      }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
       return "<unreadable response body>";
     });
     if (!response.ok) {
@@ -126,7 +127,7 @@ export const deepSeekProvider: QaProvider = {
         status: response.status,
         statusText: response.statusText,
         responseBody: redactDiagnosticText(responseBody, config.apiKey, privateRequestValues),
-      });
+      }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
       throw new Error("问答服务暂时不可用。");
     }
     let payload: DeepSeekResponse;
@@ -139,7 +140,7 @@ export const deepSeekProvider: QaProvider = {
         statusText: response.statusText,
         errorMessage: redactDiagnosticText(error instanceof Error ? error.message : String(error), config.apiKey, privateRequestValues),
         responseBodyLength: responseBody.length,
-      });
+      }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
       throw new Error("问答服务返回了无法识别的内容。");
     }
     const choice = payload.choices?.[0];
@@ -157,7 +158,7 @@ export const deepSeekProvider: QaProvider = {
         hasReasoningContent: Boolean(choice?.message?.reasoning_content),
         reasoningContentLength: choice?.message?.reasoning_content?.length ?? 0,
         ...(usage ? { usage } : {}),
-      });
+      }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
       throw new Error("问答服务返回的数据不完整。");
     }
     let modelAnswer: ModelAnswer;
@@ -170,7 +171,7 @@ export const deepSeekProvider: QaProvider = {
         statusText: response.statusText,
         errorMessage: redactDiagnosticText(error instanceof Error ? error.message : String(error), config.apiKey, privateRequestValues),
         contentLength: content.length,
-      });
+      }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
       throw error;
     }
     const citations = Array.isArray(modelAnswer.citations) ? modelAnswer.citations.flatMap((citation) => {

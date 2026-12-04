@@ -1,7 +1,7 @@
 import "server-only";
 import type { PoolClient, QueryResultRow } from "pg";
 import { pool } from "@/lib/db";
-import type { QaCitation, QaMessage, QaRepository, QaSession, QaSource } from "./service";
+import type { QaCitation, QaMessage, QaRepository, QaSession, QaSource, QaThinkingMode } from "./service";
 
 type Db = NonNullable<typeof pool>;
 type MessageRow = QueryResultRow & {
@@ -12,6 +12,7 @@ type MessageRow = QueryResultRow & {
   model_id: string | null;
   input_tokens: number | null;
   output_tokens: number | null;
+  thinking_mode: QaThinkingMode;
   created_at: Date;
 };
 
@@ -110,7 +111,7 @@ async function citationsForMessage(messageId: string): Promise<QaCitation[]> {
 
 async function messagesForSession(sessionId: string): Promise<QaMessage[]> {
   const result = await database().query<MessageRow>(`
-    SELECT id, question, answer, status, model_id, input_tokens, output_tokens, created_at
+    SELECT id, question, answer, status, model_id, input_tokens, output_tokens, thinking_mode, created_at
     FROM qa_messages WHERE session_id = $1 AND del_flag = false ORDER BY submission_sequence
   `, [sessionId]);
   return Promise.all(result.rows.map(async (row) => ({
@@ -121,6 +122,7 @@ async function messagesForSession(sessionId: string): Promise<QaMessage[]> {
     modelId: row.model_id,
     inputTokens: row.input_tokens,
     outputTokens: row.output_tokens,
+    thinkingMode: row.thinking_mode,
     citations: await citationsForMessage(row.id),
     createdAt: row.created_at.toISOString(),
   })));
@@ -130,9 +132,9 @@ export const qaRepository: QaRepository = {
   async getSession(adminId, sessionId): Promise<QaSession | undefined> {
     await expireStaleQuestionsForAdmin(adminId);
     const result = await database().query<QueryResultRow & {
-      id: string; title: string; created_at: Date; updated_at: Date;
+      id: string; title: string; thinking_mode: QaThinkingMode; created_at: Date; updated_at: Date;
     }>(`
-      SELECT id, title, created_at, updated_at FROM qa_sessions
+      SELECT id, title, thinking_mode, created_at, updated_at FROM qa_sessions
       WHERE id = $1 AND admin_id = $2 AND del_flag = false
     `, [sessionId, adminId]);
     const row = result.rows[0];
@@ -142,15 +144,16 @@ export const qaRepository: QaRepository = {
       title: row.title,
       createdAt: row.created_at.toISOString(),
       updatedAt: row.updated_at.toISOString(),
+      thinkingMode: row.thinking_mode,
       messages: await messagesForSession(row.id),
     };
   },
 
   async listSessions(adminId) {
     const result = await database().query<QueryResultRow & {
-      id: string; title: string; created_at: Date; updated_at: Date;
+      id: string; title: string; thinking_mode: QaThinkingMode; created_at: Date; updated_at: Date;
     }>(`
-      SELECT id, title, created_at, updated_at FROM qa_sessions
+      SELECT id, title, thinking_mode, created_at, updated_at FROM qa_sessions
       WHERE admin_id = $1 AND del_flag = false
       ORDER BY updated_at DESC, id
     `, [adminId]);
@@ -159,6 +162,7 @@ export const qaRepository: QaRepository = {
       title: row.title,
       createdAt: row.created_at.toISOString(),
       updatedAt: row.updated_at.toISOString(),
+      thinkingMode: row.thinking_mode,
     }));
   },
 
@@ -174,7 +178,7 @@ export const qaRepository: QaRepository = {
     return findRelevantPublishedSources(query, limit, articleVersionIds, maxCharacters);
   },
 
-  async beginQuestion({ adminId, sessionId, question, day }) {
+  async beginQuestion({ adminId, sessionId, question, day, thinkingMode, defaultThinkingMode = "disabled" }) {
     const startedAt = Date.now();
     const client = await database().connect();
     let queuedMessageId = "";
@@ -184,25 +188,27 @@ export const qaRepository: QaRepository = {
       await client.query("BEGIN");
       if (!activeSessionId) {
         const created = await client.query<{ id: string }>(`
-          INSERT INTO qa_sessions (admin_id)
-          SELECT id FROM users
+          INSERT INTO qa_sessions (admin_id, thinking_mode)
+          SELECT id, $2 FROM users
           WHERE id = $1 AND role = 'admin' AND status = 'active' AND del_flag = false
           RETURNING id
-        `, [adminId]);
+        `, [adminId, thinkingMode ?? defaultThinkingMode]);
         if (!created.rows[0]) throw new Error("Admin account is not available.");
         activeSessionId = created.rows[0].id;
       }
-      const session = await client.query<{ id: string; submission_sequence: string }>(`
-        UPDATE qa_sessions SET next_submission_sequence = next_submission_sequence + 1
+      const session = await client.query<{ id: string; submission_sequence: string; thinking_mode: QaThinkingMode }>(`
+        UPDATE qa_sessions SET next_submission_sequence = next_submission_sequence + 1,
+          thinking_mode = COALESCE($3, thinking_mode), updated_at = now()
         WHERE id = $1 AND admin_id = $2 AND del_flag = false
-        RETURNING id, next_submission_sequence - 1 AS submission_sequence
-      `, [activeSessionId, adminId]);
+        RETURNING id, next_submission_sequence - 1 AS submission_sequence, thinking_mode
+      `, [activeSessionId, adminId, thinkingMode ?? null]);
       if (!session.rows[0]) throw new Error("Q&A session is not available.");
       submissionSequence = Number(session.rows[0].submission_sequence);
+      thinkingMode = session.rows[0].thinking_mode;
       const message = await client.query<{ id: string }>(`
-        INSERT INTO qa_messages (session_id, admin_id, quota_day, submission_sequence, question, status)
-        VALUES ($1, $2, $3, $4, $5, 'queued') RETURNING id
-      `, [activeSessionId, adminId, day, submissionSequence, question]);
+        INSERT INTO qa_messages (session_id, admin_id, quota_day, submission_sequence, question, thinking_mode, status)
+        VALUES ($1, $2, $3, $4, $5, $6, 'queued') RETURNING id
+      `, [activeSessionId, adminId, day, submissionSequence, question, thinkingMode]);
       queuedMessageId = message.rows[0].id;
       await client.query("COMMIT");
     } catch (error) {
@@ -224,8 +230,9 @@ export const qaRepository: QaRepository = {
       await quotaClient.query("COMMIT");
       return {
         messageId: queuedMessageId,
-          sessionId: activeSessionId,
+        sessionId: activeSessionId,
         allowed: true,
+        thinkingMode: thinkingMode ?? defaultThinkingMode,
         waitedMs: Date.now() - startedAt,
         submissionSequence,
       };

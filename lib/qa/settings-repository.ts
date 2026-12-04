@@ -6,9 +6,10 @@ import type { QaBusinessSettings, QaSettingsRow } from "./settings";
 type Database = NonNullable<typeof pool>;
 type Row = QueryResultRow & {
   singleton: boolean; enabled: boolean; daily_success_limit: number; question_max_chars: number;
-  answer_max_chars: number; request_timeout_seconds: number; wiki_max_pages: number;
+  request_timeout_seconds: number; wiki_max_pages: number;
   article_fallback_max_sources: number; wiki_page_max_chars: number; article_excerpt_max_chars: number;
-  default_model_id: string; updated_at: Date; updated_by: string | null;
+  default_model_id: string; default_thinking_mode: "disabled" | "enabled"; diagnostic_logging_enabled: boolean;
+  updated_at: Date; updated_by: string | null;
 };
 
 const database = (): Database => {
@@ -21,7 +22,8 @@ function map(row: Row): QaSettingsRow {
     enabled: row.enabled,
     dailySuccessLimit: row.daily_success_limit,
     questionMaxChars: row.question_max_chars,
-    answerMaxChars: row.answer_max_chars,
+    defaultThinkingMode: row.default_thinking_mode,
+    diagnosticLoggingEnabled: row.diagnostic_logging_enabled,
     requestTimeoutSeconds: row.request_timeout_seconds,
     wikiMaxPages: row.wiki_max_pages,
     articleFallbackMaxSources: row.article_fallback_max_sources,
@@ -35,9 +37,10 @@ function map(row: Row): QaSettingsRow {
 
 export async function getQaSettings(): Promise<QaSettingsRow> {
   const result = await database().query<Row>(`
-    SELECT singleton, enabled, daily_success_limit, question_max_chars, answer_max_chars,
+    SELECT singleton, enabled, daily_success_limit, question_max_chars,
       request_timeout_seconds, wiki_max_pages, article_fallback_max_sources,
-      wiki_page_max_chars, article_excerpt_max_chars, default_model_id, updated_at, updated_by
+      wiki_page_max_chars, article_excerpt_max_chars, default_model_id, default_thinking_mode,
+      diagnostic_logging_enabled, updated_at, updated_by
     FROM ai_qa_settings WHERE singleton = true
   `);
   if (!result.rows[0]) throw new Error("Q&A settings are unavailable.");
@@ -48,18 +51,21 @@ export async function updateQaSettings(input: Partial<Omit<QaBusinessSettings, "
   const result = await database().query<Row>(`
     UPDATE ai_qa_settings SET
       enabled = COALESCE($1, enabled), daily_success_limit = COALESCE($2, daily_success_limit),
-      question_max_chars = COALESCE($3, question_max_chars), answer_max_chars = COALESCE($4, answer_max_chars),
-      request_timeout_seconds = COALESCE($5, request_timeout_seconds), wiki_max_pages = COALESCE($6, wiki_max_pages),
-      article_fallback_max_sources = COALESCE($7, article_fallback_max_sources), wiki_page_max_chars = COALESCE($8, wiki_page_max_chars),
-      article_excerpt_max_chars = COALESCE($9, article_excerpt_max_chars), default_model_id = COALESCE($10, default_model_id),
-      updated_at = now(), updated_by = $11
+      question_max_chars = COALESCE($3, question_max_chars),
+      request_timeout_seconds = COALESCE($4, request_timeout_seconds), wiki_max_pages = COALESCE($5, wiki_max_pages),
+      article_fallback_max_sources = COALESCE($6, article_fallback_max_sources), wiki_page_max_chars = COALESCE($7, wiki_page_max_chars),
+      article_excerpt_max_chars = COALESCE($8, article_excerpt_max_chars), default_model_id = COALESCE($9, default_model_id),
+      default_thinking_mode = COALESCE($10, default_thinking_mode), diagnostic_logging_enabled = COALESCE($11, diagnostic_logging_enabled),
+      updated_at = now(), updated_by = $12
     WHERE singleton = true
-    RETURNING singleton, enabled, daily_success_limit, question_max_chars, answer_max_chars,
+    RETURNING singleton, enabled, daily_success_limit, question_max_chars,
       request_timeout_seconds, wiki_max_pages, article_fallback_max_sources,
-      wiki_page_max_chars, article_excerpt_max_chars, default_model_id, updated_at, updated_by
-  `, [input.enabled ?? null, input.dailySuccessLimit ?? null, input.questionMaxChars ?? null, input.answerMaxChars ?? null,
+      wiki_page_max_chars, article_excerpt_max_chars, default_model_id, default_thinking_mode,
+      diagnostic_logging_enabled, updated_at, updated_by
+  `, [input.enabled ?? null, input.dailySuccessLimit ?? null, input.questionMaxChars ?? null,
     input.requestTimeoutSeconds ?? null, input.wikiMaxPages ?? null, input.articleFallbackMaxSources ?? null,
-    input.wikiPageMaxChars ?? null, input.articleExcerptMaxChars ?? null, input.defaultModelId ?? null, actorId]);
+    input.wikiPageMaxChars ?? null, input.articleExcerptMaxChars ?? null, input.defaultModelId ?? null,
+    input.defaultThinkingMode ?? null, input.diagnosticLoggingEnabled ?? null, actorId]);
   if (!result.rows[0]) throw new Error("Q&A settings are unavailable.");
   return map(result.rows[0]);
 }

@@ -3,6 +3,7 @@ import { requireSession } from "@/lib/auth/service";
 import { readBody } from "@/lib/auth/route-utils";
 import { askAdminQaQuestion } from "@/lib/qa";
 import { adminQaErrorResponse } from "@/lib/qa/route-utils";
+import type { QaThinkingMode } from "@/lib/qa/service";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -14,6 +15,7 @@ export async function POST(request: Request, context: RouteContext) {
       sessionId: id,
       question: body.question ?? "",
       modelId: body.modelId,
+      thinkingMode: body.thinkingMode as QaThinkingMode | undefined,
     });
     return NextResponse.json(answer, { status: 201 });
   } catch (error) {

@@ -204,9 +204,10 @@ describe("Q&A repository", () => {
       adminId,
       question: "first question",
       day: "2026-11-15",
+      defaultThinkingMode: "enabled",
     });
 
-    expect(reservation).toMatchObject({ allowed: true, submissionSequence: 1 });
+    expect(reservation).toMatchObject({ allowed: true, submissionSequence: 1, thinkingMode: "enabled" });
     await qaRepository.settleQuestion({
       adminId,
       messageId: reservation.messageId,
@@ -221,8 +222,22 @@ describe("Q&A repository", () => {
     expect(session).toMatchObject({
       id: reservation.sessionId,
       title: "first question",
+      thinkingMode: "enabled",
       messages: [{ question: "first question", status: "succeeded", modelId: "test-model", inputTokens: 3, outputTokens: 2 }],
     });
+    expect(session?.messages[0].thinkingMode).toBe("enabled");
+  });
+
+  it("persists a changed session mode and each message's actual mode", async () => {
+    const sessionId = await createSession();
+    const first = await qaRepository.beginQuestion({ adminId, sessionId, question: "default mode", day: "2026-11-15" });
+    const second = await qaRepository.beginQuestion({ adminId, sessionId, question: "enabled mode", day: "2026-11-15", thinkingMode: "enabled" });
+    await qaRepository.settleQuestion({ adminId, messageId: first.messageId, status: "failed" });
+    await qaRepository.settleQuestion({ adminId, messageId: second.messageId, status: "failed" });
+
+    const session = await qaRepository.getSession(adminId, sessionId);
+    expect(session?.thinkingMode).toBe("enabled");
+    expect(session?.messages.map(({ thinkingMode }) => thinkingMode)).toEqual(["disabled", "enabled"]);
   });
 
   it("returns only matching current article versions with bounded text excerpts", async () => {

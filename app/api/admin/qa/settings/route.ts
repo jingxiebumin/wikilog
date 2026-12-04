@@ -4,6 +4,7 @@ import { readBody } from "@/lib/auth/route-utils";
 import { getAdminQaSettings } from "@/lib/qa";
 import { resetQaSettings, updateQaSettings } from "@/lib/qa/settings";
 import { adminQaErrorResponse } from "@/lib/qa/route-utils";
+import type { QaThinkingMode } from "@/lib/qa/service";
 
 export async function GET() {
   try {
@@ -22,7 +23,8 @@ export async function PATCH(request: Request) {
       enabled: body.enabled === undefined ? undefined : body.enabled === "true",
       dailySuccessLimit: body.dailySuccessLimit === undefined ? undefined : Number(body.dailySuccessLimit),
       questionMaxChars: body.questionMaxChars === undefined ? undefined : Number(body.questionMaxChars),
-      answerMaxChars: body.answerMaxChars === undefined ? undefined : Number(body.answerMaxChars),
+      defaultThinkingMode: body.defaultThinkingMode === undefined ? undefined : body.defaultThinkingMode as QaThinkingMode,
+      diagnosticLoggingEnabled: body.diagnosticLoggingEnabled === undefined ? undefined : body.diagnosticLoggingEnabled === "true",
       requestTimeoutSeconds: body.requestTimeoutSeconds === undefined ? undefined : Number(body.requestTimeoutSeconds),
       wikiMaxPages: body.wikiMaxPages === undefined ? undefined : Number(body.wikiMaxPages),
       articleFallbackMaxSources: body.articleFallbackMaxSources === undefined ? undefined : Number(body.articleFallbackMaxSources),

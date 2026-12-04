@@ -3,7 +3,9 @@ import { AuthError } from "@/lib/auth/errors";
 import type { Session } from "@/lib/auth/types";
 import { searchPublishedWikiPages } from "@/lib/wiki/service";
 import { logQaDiagnostic } from "./diagnostics";
-import { QA_SETTINGS_DEFAULTS, type QaBusinessSettings } from "./settings";
+import { QA_SETTINGS_DEFAULTS, QA_THINKING_MODES, type QaBusinessSettings } from "./settings";
+
+export type QaThinkingMode = "disabled" | "enabled";
 
 export type QaCitation = {
   id: string;
@@ -28,6 +30,7 @@ export type QaSession = {
   title: string;
   createdAt: string;
   updatedAt: string;
+  thinkingMode?: QaThinkingMode;
   messages: QaMessage[];
 };
 
@@ -39,6 +42,7 @@ export type QaMessage = {
   modelId: string | null;
   inputTokens: number | null;
   outputTokens: number | null;
+  thinkingMode?: QaThinkingMode;
   citations: QaCitation[];
   createdAt: string;
 };
@@ -50,7 +54,7 @@ export type QaRepository = {
   searchPublishedSources(query: string, limit: number, maxCharacters?: number): Promise<QaSource[]>;
   findPublishedSources(articleVersionIds: string[], query: string, limit: number, maxCharacters?: number): Promise<QaSource[]>;
   waitForTurn(input: { adminId: string; sessionId: string; submissionSequence: number; timeoutMs?: number }): Promise<boolean>;
-  beginQuestion(input: { adminId: string; sessionId?: string; question: string; day: string }): Promise<{ messageId: string; sessionId: string; allowed: boolean; waitExpired?: boolean; waitedMs?: number; submissionSequence?: number }>;
+  beginQuestion(input: { adminId: string; sessionId?: string; question: string; day: string; thinkingMode?: QaThinkingMode; defaultThinkingMode?: QaThinkingMode }): Promise<{ messageId: string; sessionId: string; allowed: boolean; thinkingMode?: QaThinkingMode; waitExpired?: boolean; waitedMs?: number; submissionSequence?: number }>;
   settleQuestion(input: {
     adminId: string;
     messageId: string;
@@ -75,7 +79,7 @@ export type QaProviderResult = {
 };
 
 export type QaProvider = {
-  complete(input: { modelId: string; question: string; wikiPages: Array<Pick<QaWikiPage, "slug" | "title" | "body">>; sources: QaSource[]; maxOutputTokens: number; answerMaxChars?: number; timeoutMs?: number }): Promise<QaProviderResult>;
+  complete(input: { modelId: string; question: string; wikiPages: Array<Pick<QaWikiPage, "slug" | "title" | "body">>; sources: QaSource[]; thinkingMode?: QaThinkingMode; diagnosticsEnabled?: boolean; timeoutMs?: number }): Promise<QaProviderResult>;
 };
 
 const requireAdmin = (session: Session | undefined): Session => {
@@ -117,7 +121,7 @@ export function createQaService(input: {
       return repository.listSessions(admin.id);
     },
 
-    async ask(session: Session | undefined, input: { sessionId?: string; question: string; modelId?: string }) {
+    async ask(session: Session | undefined, input: { sessionId?: string; question: string; modelId?: string; thinkingMode?: QaThinkingMode }) {
       const runtime = await resolveRuntime();
       requireEnabled(runtime.available);
       const admin = requireAdmin(session);
@@ -126,8 +130,18 @@ export function createQaService(input: {
       }
       const selectedModel = input.modelId ?? runtime.settings.defaultModelId ?? modelId;
       if (!runtime.modelIds.includes(selectedModel)) throw new AuthError("INVALID_INPUT", "请选择可用的问答模型。");
+      if (input.thinkingMode !== undefined && !QA_THINKING_MODES.includes(input.thinkingMode)) {
+        throw new AuthError("INVALID_INPUT", "思考模式无效。");
+      }
       const day = shanghaiDay();
-      const reservation = await repository.beginQuestion({ adminId: admin.id, sessionId: input.sessionId, question: input.question.trim(), day });
+      const reservation = await repository.beginQuestion({
+        adminId: admin.id,
+        sessionId: input.sessionId,
+        question: input.question.trim(),
+        day,
+        thinkingMode: input.thinkingMode,
+        defaultThinkingMode: runtime.settings.defaultThinkingMode,
+      });
       if (!reservation.allowed) {
         if (reservation.waitExpired) throw new AuthError("MODEL_UNAVAILABLE", "问答队列繁忙，请稍后主动重试。");
         throw new AuthError("RATE_LIMITED", "今日成功回答次数已用完。");
@@ -179,8 +193,8 @@ export function createQaService(input: {
           question: input.question.trim(),
           wikiPages,
           sources,
-          maxOutputTokens: Math.max(1, Math.ceil(runtime.settings.answerMaxChars * 1.5)),
-          answerMaxChars: runtime.settings.answerMaxChars,
+          thinkingMode: reservation.thinkingMode ?? runtime.settings.defaultThinkingMode,
+          diagnosticsEnabled: runtime.settings.diagnosticLoggingEnabled,
           timeoutMs: runtime.settings.requestTimeoutSeconds * 1000,
         });
       } catch (error) {
@@ -202,8 +216,7 @@ export function createQaService(input: {
           : [];
       });
       const answerText = result.answer.trim();
-      const refused = result.refused || !result.evidenceSupported || citations.length === 0
-        || !answerText || Array.from(answerText).length > runtime.settings.answerMaxChars;
+      const refused = result.refused || !result.evidenceSupported || citations.length === 0 || !answerText;
       const answer = refused ? "现有已发布文章证据不足，无法回答。" : answerText;
       const status = refused ? "refused" : "succeeded";
       const successCounted = await repository.settleQuestion({

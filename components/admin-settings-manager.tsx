@@ -10,7 +10,7 @@ import { toast } from "@/components/toast";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 
 type TaxonomyType = "category" | "tag";
-type SettingsTab = "qa" | TaxonomyType;
+type SettingsTab = "basic" | "qa" | TaxonomyType;
 type TaxonomyItem = { id: string; slug: string; name: string };
 type Taxonomy = { categories: TaxonomyItem[]; tags: TaxonomyItem[] };
 
@@ -29,7 +29,8 @@ type QaSettings = {
   enabled: boolean;
   dailySuccessLimit: number;
   questionMaxChars: number;
-  answerMaxChars: number;
+  defaultThinkingMode?: "disabled" | "enabled";
+  diagnosticLoggingEnabled?: boolean;
   requestTimeoutSeconds: number;
   wikiMaxPages: number;
   articleFallbackMaxSources: number;
@@ -47,7 +48,7 @@ type QaSettings = {
 
 export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { initialTaxonomy: Taxonomy; initialQaSettings: QaSettings }) {
   const [taxonomy, setTaxonomy] = useState(initialTaxonomy);
-  const [selectedTab, setSelectedTab] = useState<SettingsTab>("qa");
+  const [selectedTab, setSelectedTab] = useState<SettingsTab>("basic");
   const [selectedType, setSelectedType] = useState<TaxonomyType>("category");
   const [editing, setEditing] = useState<TaxonomyItem>();
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -127,7 +128,7 @@ export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { i
     try {
       const form = new FormData(event.currentTarget);
       const body: Record<string, string> = { enabled: form.get("enabled") === "on" ? "true" : "false", defaultModelId: String(form.get("defaultModelId") ?? "") };
-      for (const name of ["dailySuccessLimit", "questionMaxChars", "answerMaxChars", "requestTimeoutSeconds", "wikiMaxPages", "articleFallbackMaxSources", "wikiPageMaxChars", "articleExcerptMaxChars"]) {
+      for (const name of ["dailySuccessLimit", "questionMaxChars", "requestTimeoutSeconds", "wikiMaxPages", "articleFallbackMaxSources", "wikiPageMaxChars", "articleExcerptMaxChars"]) {
         body[name] = String(form.get(name) ?? "");
       }
       await requestJson("/api/admin/qa/settings", "PATCH", body);
@@ -135,6 +136,24 @@ export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { i
       toast.success("AI 问答配置已保存。");
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : "AI 问答配置保存失败。");
+    } finally {
+      setQaBusy(false);
+    }
+  }
+
+  async function saveBasic(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setQaBusy(true);
+    try {
+      const form = new FormData(event.currentTarget);
+      await requestJson("/api/admin/qa/settings", "PATCH", {
+        defaultThinkingMode: String(form.get("defaultThinkingMode") ?? "disabled"),
+        diagnosticLoggingEnabled: form.get("diagnosticLoggingEnabled") === "on" ? "true" : "false",
+      });
+      await reloadQa();
+      toast.success("基本设置已保存。");
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "基本设置保存失败。");
     } finally {
       setQaBusy(false);
     }
@@ -158,7 +177,7 @@ export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { i
     <div className="admin-settings-manager">
       <Tabs
         ariaLabel="系统设置类型"
-        items={[{ value: "qa", label: "AI 问答设置" }, { value: "category", label: "文章分类" }, { value: "tag", label: "文章标签" }]}
+        items={[{ value: "basic", label: "基本设置" }, { value: "qa", label: "AI 问答设置" }, { value: "category", label: "文章分类" }, { value: "tag", label: "文章标签" }]}
         onValueChange={(value) => {
           const tab = value as SettingsTab;
           setSelectedTab(tab);
@@ -166,7 +185,7 @@ export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { i
         }}
         value={selectedTab}
       />
-      {selectedTab !== "qa" ? <>
+      {selectedTab !== "qa" && selectedTab !== "basic" ? <>
       <div className="admin-reader-toolbar">
         <p className="form-help">{selectedType === "category" ? "每篇文章选择一个分类。" : "每篇文章最多选择两个标签。"}</p>
         <Button className="add-taxonomy-button" disabled={busy} onClick={openCreate} type="button">添加{typeLabel}</Button>
@@ -205,12 +224,21 @@ export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { i
         </form>
       </dialog> : null}
       </> : null}
+      {selectedTab === "basic" ? <section aria-labelledby="basic-settings-title" className="mt-8">
+        <div className="mb-4"><h2 className="text-lg font-semibold" id="basic-settings-title">基本设置</h2><p className="form-help">控制 AI 的默认行为和服务端诊断日志。AI 运行状态摘要来自服务端配置、数据库和部署安全门槛。</p></div>
+        <form className="grid gap-4 md:grid-cols-2" onSubmit={saveBasic}>
+          <label className="form-field"><span className={FORM_LABEL_CLASS}>默认思考模式</span><select className={FORM_CONTROL_CLASS} defaultValue={qaSettings.defaultThinkingMode ?? "disabled"} name="defaultThinkingMode"><option value="disabled">关闭</option><option value="enabled">开启</option></select></label>
+          <label className="form-field"><span className={FORM_LABEL_CLASS}><input defaultChecked={qaSettings.diagnosticLoggingEnabled ?? true} name="diagnosticLoggingEnabled" type="checkbox" /> AI 诊断日志</span><small>关闭后 DeepSeek provider 不输出诊断日志，必要错误仍会以通用错误处理。</small></label>
+          <div className="md:col-span-2 flex flex-wrap gap-3"><Button disabled={qaBusy} type="submit">{qaBusy ? "保存中…" : "保存基本设置"}</Button></div>
+        </form>
+        <dl className="mt-6 grid gap-2 text-sm text-zinc-600 md:grid-cols-2"><StatusRow label="默认思考模式" value={qaSettings.defaultThinkingMode === "enabled" ? "开启" : "关闭"} /><StatusRow label="AI 诊断日志" value={qaSettings.diagnosticLoggingEnabled ? "开启" : "关闭"} /><StatusRow label="AI 运行状态" value={qaSettings.available ? "可用" : qaSettings.disabledReason ?? "安全关闭"} /><StatusRow label="API Key" value={qaSettings.apiKeyConfigured ? "已配置" : "未配置"} /><StatusRow label="模型 allowlist" value={qaSettings.modelAllowlistValid ? "有效" : "无效"} /><StatusRow label="DeepSeek 数据政策" value={qaSettings.dataPolicyVerified ? "已核验" : "未核验"} /><StatusRow label="数据库" value={qaSettings.databaseAvailable ? "可用" : "不可用"} /></dl>
+      </section> : null}
       {selectedTab === "qa" ? <section aria-labelledby="qa-settings-title" className="mt-8">
         <div className="mb-4 flex items-start justify-between gap-4"><div><h2 className="text-lg font-semibold" id="qa-settings-title">AI 问答设置</h2><p className="form-help">数据库开关只控制业务配置；问答最终可用状态还需要部署安全门槛全部满足。</p></div><span className={`rounded-full px-2.5 py-1 text-xs ${qaSettings.available ? "bg-emerald-100 text-emerald-800" : "bg-zinc-100 text-zinc-600"}`}>{qaSettings.available ? "最终可用" : "安全关闭"}</span></div>
         <form className="grid gap-4 md:grid-cols-2" onSubmit={saveQa}>
           <label className="form-field md:col-span-2"><span className={FORM_LABEL_CLASS}><input defaultChecked={qaSettings.enabled} name="enabled" type="checkbox" /> 数据库问答开关</span></label>
           {[
-            ["dailySuccessLimit", "每日成功回答上限"], ["questionMaxChars", "问题最大字符数"], ["answerMaxChars", "回答最大字符数"],
+            ["dailySuccessLimit", "每日成功回答上限"], ["questionMaxChars", "问题最大字符数"],
             ["requestTimeoutSeconds", "请求超时（秒）"], ["wikiMaxPages", "Wiki 最大检索页数"], ["articleFallbackMaxSources", "文章兜底最大来源数"],
             ["wikiPageMaxChars", "Wiki 页面最大送模字符数"], ["articleExcerptMaxChars", "文章片段最大送模字符数"],
           ].map(([name, label]) => <label className="form-field" key={name}><span className={FORM_LABEL_CLASS}>{label}</span><input className={FORM_CONTROL_CLASS} defaultValue={qaSettings[name as keyof QaSettings] as number} min={1} name={name} required type="number" /></label>)}

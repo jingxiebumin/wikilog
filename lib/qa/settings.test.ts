@@ -33,8 +33,8 @@ describe("AI Q&A settings", () => {
   afterEach(async () => { vi.unstubAllEnvs(); state.database = undefined; await database.close(); });
 
   it("creates one secure default row and enforces singleton", async () => {
-    const row = await database.query("SELECT enabled, daily_success_limit, question_max_chars, answer_max_chars, request_timeout_seconds, wiki_max_pages, article_fallback_max_sources, wiki_page_max_chars, article_excerpt_max_chars, default_model_id FROM ai_qa_settings");
-    expect(row.rows).toEqual([{ enabled: false, daily_success_limit: 5, question_max_chars: 2000, answer_max_chars: 800, request_timeout_seconds: 60, wiki_max_pages: 3, article_fallback_max_sources: 5, wiki_page_max_chars: 4000, article_excerpt_max_chars: 1600, default_model_id: "deepseek-chat" }]);
+    const row = await database.query("SELECT enabled, daily_success_limit, question_max_chars, answer_max_chars, request_timeout_seconds, wiki_max_pages, article_fallback_max_sources, wiki_page_max_chars, article_excerpt_max_chars, default_model_id, default_thinking_mode, diagnostic_logging_enabled FROM ai_qa_settings");
+    expect(row.rows).toEqual([{ enabled: false, daily_success_limit: 5, question_max_chars: 2000, answer_max_chars: 800, request_timeout_seconds: 60, wiki_max_pages: 3, article_fallback_max_sources: 5, wiki_page_max_chars: 4000, article_excerpt_max_chars: 1600, default_model_id: "deepseek-chat", default_thinking_mode: "disabled", diagnostic_logging_enabled: true }]);
     await expect(database.query("INSERT INTO ai_qa_settings DEFAULT VALUES")).rejects.toThrow();
   });
 
@@ -44,6 +44,7 @@ describe("AI Q&A settings", () => {
     await expect(updateQaSettings(session, { dailySuccessLimit: 0 })).rejects.toMatchObject({ code: "INVALID_INPUT" });
     await expect(updateQaSettings(session, { defaultModelId: "attacker-model" })).rejects.toMatchObject({ code: "INVALID_INPUT" });
     await expect(updateQaSettings(session, { defaultModelId: "deepseek-reasoner", dailySuccessLimit: 9 })).resolves.toMatchObject({ defaultModelId: "deepseek-reasoner", dailySuccessLimit: 9 });
+    await expect(updateQaSettings(session, { defaultThinkingMode: "enabled", diagnosticLoggingEnabled: false })).resolves.toMatchObject({ defaultThinkingMode: "enabled", diagnosticLoggingEnabled: false });
   });
 
   it("allows active admins to update while readers cannot, and never returns the API key", async () => {

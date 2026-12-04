@@ -174,7 +174,6 @@ describe("admin article Q&A service", () => {
         enabled: true,
         dailySuccessLimit: 2,
         questionMaxChars: 20,
-        answerMaxChars: 30,
         requestTimeoutSeconds: 7,
         wikiMaxPages: 1,
         articleFallbackMaxSources: 1,
@@ -194,7 +193,7 @@ describe("admin article Q&A service", () => {
 
     expect(wikiSearch).toHaveBeenCalledWith("短问题", 1);
     expect(findPublishedSources).toHaveBeenCalledWith(["version"], "短问题", 1, 13);
-    expect(complete).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: 7000, maxOutputTokens: 45, wikiPages: [expect.objectContaining({ slug: "wiki-0", body: expect.any(String) })], sources: [{ ...source, contentText: source.contentText.slice(0, 13) }] }));
+    expect(complete).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: 7000, wikiPages: [expect.objectContaining({ slug: "wiki-0", body: expect.any(String) })], sources: [{ ...source, contentText: source.contentText.slice(0, 13) }] }));
     expect(vi.mocked(complete).mock.calls[0][0].wikiPages[0].body).toHaveLength(11);
     expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ dailySuccessLimit: 2 }));
   });
@@ -396,7 +395,7 @@ describe("admin article Q&A service", () => {
     expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ status: "succeeded" }));
   });
 
-  it("refuses an answer longer than the specified target", async () => {
+  it("does not apply a business answer character limit", async () => {
     const { service, complete, searchPublishedSources, repository } = dependencies();
     searchPublishedSources.mockResolvedValue([{
       articleVersionId: "published-version-id",
@@ -416,8 +415,8 @@ describe("admin article Q&A service", () => {
 
     const result = await service.ask(admin(), { sessionId: "qa-session-id", question: "事务保证什么？" });
 
-    expect(result).toMatchObject({ status: "refused", citations: [] });
-    expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ status: "refused", citations: [] }));
+    expect(result).toMatchObject({ status: "succeeded", citations: [{ articleVersionId: "published-version-id" }] });
+    expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ status: "succeeded" }));
   });
 
   it("refuses a model answer that is not supported by its cited source", async () => {

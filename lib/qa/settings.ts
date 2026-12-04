@@ -10,7 +10,8 @@ export const QA_SETTINGS_DEFAULTS = {
   enabled: false,
   dailySuccessLimit: 5,
   questionMaxChars: 2000,
-  answerMaxChars: 800,
+  defaultThinkingMode: "disabled" as const,
+  diagnosticLoggingEnabled: true,
   requestTimeoutSeconds: 60,
   wikiMaxPages: 3,
   articleFallbackMaxSources: 5,
@@ -23,7 +24,8 @@ export type QaBusinessSettings = {
   enabled: boolean;
   dailySuccessLimit: number;
   questionMaxChars: number;
-  answerMaxChars: number;
+  defaultThinkingMode?: "disabled" | "enabled";
+  diagnosticLoggingEnabled?: boolean;
   requestTimeoutSeconds: number;
   wikiMaxPages: number;
   articleFallbackMaxSources: number;
@@ -38,13 +40,14 @@ export type QaSettingsRow = Omit<QaBusinessSettings, "updatedAt" | "updatedBy"> 
 export const QA_SETTINGS_LIMITS = {
   dailySuccessLimit: [1, 100],
   questionMaxChars: [1, 10000],
-  answerMaxChars: [1, 4000],
   requestTimeoutSeconds: [1, 300],
   wikiMaxPages: [1, 20],
   articleFallbackMaxSources: [1, 20],
   wikiPageMaxChars: [1, 20000],
   articleExcerptMaxChars: [1, 10000],
 } as const;
+
+export const QA_THINKING_MODES = ["disabled", "enabled"] as const;
 
 type UpdateInput = Partial<Omit<QaBusinessSettings, "updatedAt" | "updatedBy">>;
 type RuntimeStatus = {
@@ -56,6 +59,8 @@ type RuntimeStatus = {
   available: boolean;
   disabledReason: string | null;
   models: string[];
+  defaultThinkingMode: QaBusinessSettings["defaultThinkingMode"];
+  diagnosticLoggingEnabled: boolean;
 };
 
 function requireAdmin(session: Session) {
@@ -88,12 +93,24 @@ export function validateQaSettings(input: UpdateInput, modelIds: string[]): Upda
     if (typeof input.enabled !== "boolean") throw new AuthError("INVALID_INPUT", "启用状态无效。");
     result.enabled = input.enabled;
   }
+  if (input.defaultThinkingMode !== undefined) {
+    if (!QA_THINKING_MODES.includes(input.defaultThinkingMode)) throw new AuthError("INVALID_INPUT", "默认思考模式无效。");
+    result.defaultThinkingMode = input.defaultThinkingMode;
+  }
+  if (input.diagnosticLoggingEnabled !== undefined) {
+    if (typeof input.diagnosticLoggingEnabled !== "boolean") throw new AuthError("INVALID_INPUT", "诊断日志开关无效。");
+    result.diagnosticLoggingEnabled = input.diagnosticLoggingEnabled;
+  }
   if (input.defaultModelId !== undefined) result.defaultModelId = validateModelId(input.defaultModelId, modelIds);
   return result;
 }
 
 export function toQaBusinessSettings(row: QaSettingsRow): QaBusinessSettings {
-  return { ...row };
+  return {
+    ...row,
+    defaultThinkingMode: row.defaultThinkingMode ?? "disabled",
+    diagnosticLoggingEnabled: row.diagnosticLoggingEnabled ?? true,
+  };
 }
 
 function readModelAllowlist(): string[] {
@@ -122,6 +139,8 @@ export function computeQaRuntimeStatus(settings: QaBusinessSettings, env = readQ
     available: !failed,
     disabledReason: failed?.[1] ?? null,
     models,
+    defaultThinkingMode: settings.defaultThinkingMode ?? "disabled",
+    diagnosticLoggingEnabled: settings.diagnosticLoggingEnabled ?? true,
   };
 }
 
