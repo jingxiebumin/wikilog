@@ -460,4 +460,94 @@ describe("admin article Q&A service", () => {
       .rejects.toMatchObject({ code: "MODEL_UNAVAILABLE", message: "问答请求超时，请主动重试。" });
     expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ status: "timed_out" }));
   });
+
+  it("cancels upstream and does not count success for legacy JSON requests too", async () => {
+    const { service, complete, searchPublishedSources, repository } = dependencies();
+    const abort = new AbortController();
+    searchPublishedSources.mockResolvedValue([{ articleVersionId: "version", slug: "article", title: "文章", url: "/articles/article", contentText: "原文证据。" }]);
+    complete.mockImplementation(async (input) => {
+      expect(input.signal).toBe(abort.signal);
+      abort.abort();
+      input.signal!.throwIfAborted();
+      throw new Error("unreachable");
+    });
+    await expect(service.ask(admin(), { question: "问题" }, abort.signal)).rejects.toMatchObject({ code: "MODEL_UNAVAILABLE" });
+    expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
+    expect(repository.settleQuestion).not.toHaveBeenCalledWith(expect.objectContaining({ status: "succeeded" }));
+  });
+
+  it("streams safe deltas and settles only after final JSON and citation validation", async () => {
+    const { repository, searchPublishedSources } = dependencies();
+    const source = {
+      articleVersionId: "published-version-id",
+      slug: "published-article",
+      title: "已发布文章",
+      url: "/articles/published-article?version=published-version-id",
+      contentText: "数据库事务保证状态变更的一致性。",
+    };
+    searchPublishedSources.mockResolvedValue([source]);
+    const stream = async function* () {
+      yield { reasoningContent: "private reasoning" };
+      yield { content: '{"answer":"事务保证一致性。",' };
+      yield { content: '"refused":false,"evidence_supported":true,"citations":[{"sourceId":"published-version-id","quote":"数据库事务保证状态变更的一致性。"}]}' };
+      yield { finishReason: "stop", usage: { prompt_tokens: 20, completion_tokens: 10 } };
+    };
+    const provider: QaProvider = {
+      complete: vi.fn(async () => ({ answer: "", refused: true, evidenceSupported: false, citations: [], inputTokens: 0, outputTokens: 0 })),
+      stream,
+    };
+    const streamingService = createQaService({
+      repository,
+      provider,
+      wikiSearch: vi.fn(async () => []),
+      enabled: true,
+      modelId: "deepseek-chat",
+      modelIds: ["deepseek-chat"],
+    });
+
+    const events = [];
+    for await (const event of streamingService.askStream(admin(), { question: "事务保证什么？" })) events.push(event);
+
+    expect(events).toEqual([
+      { type: "start", messageId: "message-id", sessionId: "qa-session-id" },
+      { type: "reasoning", state: "started" },
+      { type: "delta", content: "事务保证一致性。" },
+      { type: "reasoning", state: "finished" },
+      { type: "done", messageId: "message-id", sessionId: "qa-session-id", status: "succeeded", answer: "事务保证一致性。", citations: [{ articleVersionId: source.articleVersionId, slug: source.slug, title: source.title, url: source.url, quote: "数据库事务保证状态变更的一致性。" }], inputTokens: 20, outputTokens: 10 },
+    ]);
+    expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ status: "succeeded", citations: [expect.objectContaining({ articleVersionId: source.articleVersionId })] }));
+    expect(JSON.stringify(events)).not.toContain("private reasoning");
+  });
+
+  it("turns streamed length termination into an error without consuming quota", async () => {
+    const { repository, searchPublishedSources } = dependencies();
+    searchPublishedSources.mockResolvedValue([{
+      articleVersionId: "published-version-id", slug: "article", title: "文章", url: "/articles/article", contentText: "原文证据。",
+    }]);
+    const provider: QaProvider = {
+      complete: vi.fn(async () => ({ answer: "", refused: true, evidenceSupported: false, citations: [], inputTokens: 0, outputTokens: 0 })),
+      stream: async function* () { yield { content: '{"answer":"' }; yield { finishReason: "length", usage: { prompt_tokens: 1, completion_tokens: 2 } }; },
+    };
+    const streamingService = createQaService({ repository, provider, wikiSearch: vi.fn(async () => []), enabled: true, modelId: "deepseek-chat", modelIds: ["deepseek-chat"] });
+    const events = [];
+    for await (const event of streamingService.askStream(admin(), { question: "问题" })) events.push(event);
+    expect(events.at(-1)).toMatchObject({ type: "error", code: "finish-reason-length" });
+    expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
+    expect(repository.settleQuestion).not.toHaveBeenCalledWith(expect.objectContaining({ status: "succeeded" }));
+  });
+
+  it("emits cancelled and records a non-success when the request is aborted", async () => {
+    const { repository, searchPublishedSources } = dependencies();
+    searchPublishedSources.mockResolvedValue([{ articleVersionId: "version", slug: "article", title: "文章", url: "/articles/article", contentText: "原文证据。" }]);
+    const abort = new AbortController();
+    const provider: QaProvider = {
+      complete: vi.fn(async () => ({ answer: "", refused: true, evidenceSupported: false, citations: [], inputTokens: 0, outputTokens: 0 })),
+      stream: async function* () { yield { content: "{" }; abort.abort(); yield { content: "\"answer\"" }; },
+    };
+    const streamingService = createQaService({ repository, provider, wikiSearch: vi.fn(async () => []), enabled: true, modelId: "deepseek-chat", modelIds: ["deepseek-chat"] });
+    const events = [];
+    for await (const event of streamingService.askStream(admin(), { question: "问题" }, abort.signal)) events.push(event);
+    expect(events.at(-1)).toMatchObject({ type: "cancelled" });
+    expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
+  });
 });

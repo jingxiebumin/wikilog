@@ -1,0 +1,43 @@
+# 管理员问答服务端 SSE 协议
+
+`POST /api/admin/qa/sessions` 和 `POST /api/admin/qa/sessions/:id/messages`
+在请求头包含 `Accept: text/event-stream` 时返回 SSE；现有 `Accept: application/json`
+调用继续使用同步 JSON 响应，便于分阶段接入当前管理页面；该兼容路径的上游同样使用 SSE，
+先聚合完整响应，再返回 JSON。
+请求体仍为 `question`、可选 `modelId` 和 `thinkingMode`。
+权限、部署安全门槛、输入和会话所有权校验在开始响应前执行。
+
+响应为 UTF-8 `text/event-stream`，禁止缓存和代理缓冲。每个事件包含
+`event: <type>` 和一个 JSON `data` 对象；对象的 `type` 与事件名称一致。
+
+| 事件 | 主要字段 | 含义 |
+| --- | --- | --- |
+| `start` | `sessionId`, `messageId` | 已创建处理记录，后续进入排队、检索和生成 |
+| `reasoning` | `state: started / finished` | 仅思考状态；不传递推理正文 |
+| `delta` | `content` | 从上游结构化 JSON 的顶层 `answer` 字段解码出的文本增量 |
+| `done` | `sessionId`, `messageId`, `status`, `answer`, `citations`, `inputTokens`, `outputTokens` | 最终校验与数据库结算已完成 |
+| `error` | `code`, `message` | 生成或结算失败；错误文案为安全的通用信息 |
+| `cancelled` | `sessionId`, `messageId` | 请求被取消，未按成功回答计次 |
+
+`delta` 是尚未通过最终校验的临时展示内容。消费者必须以 `done` 的最终回答和引用
+替换临时内容；遇到 `error`、`cancelled` 或没有终态事件的连接中断，应丢弃临时回答，
+不得作为成功结果展示或依赖增量中的事实。`delta` 不包含 JSON 包装、引用字段或推理内容。
+
+开始响应前失败仍使用原有 HTTP 错误响应。`start` 后错误通过 `error` 事件表达，
+HTTP 200 不代表回答成功。连接已经断开时无法保证 `cancelled` 事件送达；服务端会取消
+上游请求，并把本地消息结算为 `failed`。此阶段沿用现有数据库状态，未新增取消状态。
+
+上游使用 DeepSeek Chat Completions 的 `stream: true`、
+`stream_options: {include_usage: true}`、明确的 `thinking.type` 和
+`response_format: {type: json_object}`，不发送 `max_tokens`。
+只有收到 `[DONE]`、最终 `finish_reason=stop`、有效 usage 和完整合法的回答 JSON，
+再完成检索来源及逐字引用校验，才允许保存成功结果并原子递增每日成功次数。
+最终 `length`、缺失结束标记、无效 JSON/字段、超时、取消和供应商失败均不按成功计次。
+没有相关证据或引用无效则保存拒答，不计成功次数。
+
+取消和超时覆盖上游连接及响应读取全过程；浏览器请求中断、响应流取消或消费者关闭
+生成器都释放读取资源并记录非成功终态。成功结算前再次检查取消信号，数据库结算事务
+是完成边界，已提交的成功结果不因之后的网络断开撤销。
+
+诊断遵循基本设置开关，只记录固定错误分类、状态码、存在性及长度等元数据。
+不记录 API Key、Cookie、问题、文章正文、推理正文或回答正文；浏览器错误码使用允许列表。

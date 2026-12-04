@@ -127,6 +127,19 @@ describe("Q&A repository", () => {
     expect(Number(remaining.rows[0].count)).toBe(0);
   });
 
+  it("rolls back successful settlement and quota for an aborted stream", async () => {
+    const reservation = await qaRepository.beginQuestion({ adminId, question: "cancelled", day: "2026-11-15" });
+    const abort = new AbortController();
+    abort.abort();
+    await expect(qaRepository.settleQuestion({ adminId, messageId: reservation.messageId, status: "succeeded", answer: "answer", signal: abort.signal }))
+      .rejects.toMatchObject({ name: "AbortError" });
+    const message = await database.query<{ status: string }>("SELECT status FROM qa_messages WHERE id = $1", [reservation.messageId]);
+    const quota = await database.query("SELECT successful_count FROM qa_daily_quotas WHERE admin_id = $1", [adminId]);
+    expect(message.rows[0].status).toBe("processing");
+    expect(quota.rows).toEqual([]);
+    await qaRepository.settleQuestion({ adminId, messageId: reservation.messageId, status: "failed" });
+  });
+
   it("deletes only the owning admin's session and cascades its messages and citations", async () => {
     const sessionId = await createSession();
     const question = await qaRepository.beginQuestion({ adminId, sessionId, question: "question", day: "2026-11-15" });

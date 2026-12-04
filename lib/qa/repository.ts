@@ -244,9 +244,10 @@ export const qaRepository: QaRepository = {
     }
   },
 
-  async waitForTurn({ adminId, sessionId, submissionSequence, timeoutMs = 65_000 }) {
+  async waitForTurn({ adminId, sessionId, submissionSequence, timeoutMs = 65_000, signal }) {
     const startedAt = Date.now();
     for (;;) {
+      signal?.throwIfAborted();
       await expireStaleQuestionsForAdmin(adminId);
       const earlier = await database().query<{ pending: boolean }>(`
         SELECT EXISTS (
@@ -271,6 +272,7 @@ export const qaRepository: QaRepository = {
       `, [input.messageId, input.adminId]);
       const row = current.rows[0];
       if (!row) throw new Error("Q&A question is no longer processing.");
+      input.signal?.throwIfAborted();
       let status = input.status;
       let answer = input.answer ?? null;
       let successCounted = false;
@@ -309,6 +311,8 @@ export const qaRepository: QaRepository = {
           title = CASE WHEN title = '新问答' THEN left($2, 80) ELSE title END
         WHERE id = $1
       `, [row.session_id, row.question]);
+      // Roll back message/citations/quota together if cancellation won before commit.
+      input.signal?.throwIfAborted();
       await client.query("COMMIT");
       return successCounted;
     } catch (error) {
