@@ -76,6 +76,10 @@ export type QaProviderResult = {
   citations: Array<{ sourceId: string; quote: string }>;
   inputTokens: number;
   outputTokens: number;
+  /** Provider response metadata retained for later streaming/diagnostic handling. */
+  finishReason?: string | null;
+  hasContent?: boolean;
+  hasReasoningContent?: boolean;
 };
 
 export type QaProvider = {

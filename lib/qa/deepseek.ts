@@ -20,6 +20,31 @@ type ModelAnswer = {
 
 const MAX_DIAGNOSTIC_BODY_CHARS = 8_000;
 
+export type DeepSeekProviderErrorKind =
+  | "configuration"
+  | "network"
+  | "response-read"
+  | "http"
+  | "invalid-response-json"
+  | "finish-reason-length"
+  | "empty-content"
+  | "incomplete-response"
+  | "invalid-model-json";
+
+export class DeepSeekProviderError extends Error {
+  constructor(
+    public readonly kind: DeepSeekProviderErrorKind,
+    message: string,
+  ) {
+    super(message);
+    this.code = kind;
+    this.name = "DeepSeekProviderError";
+  }
+
+  /** Alias for callers that use error codes rather than provider-specific kinds. */
+  public readonly code: DeepSeekProviderErrorKind;
+}
+
 function redactDiagnosticText(value: string, apiKey: string, privateValues: string[] = []): string {
   const redacted = [apiKey, ...privateValues]
     .filter((privateValue) => privateValue.length > 0)
@@ -59,7 +84,7 @@ export const deepSeekProvider: QaProvider = {
         modelId: input.modelId,
         allowedModelIds: config.modelIds,
       }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
-      throw new Error("问答服务配置无效。");
+      throw new DeepSeekProviderError("configuration", "问答服务配置无效。");
     }
     let response: Response;
     try {
@@ -110,7 +135,7 @@ export const deepSeekProvider: QaProvider = {
         timeout.name = "TimeoutError";
         throw timeout;
       }
-      throw new Error("问答服务暂时不可用。");
+      throw new DeepSeekProviderError("network", "问答服务暂时不可用。");
     }
     const responseBody = await response.text().catch((error) => {
       logProviderFailure({
@@ -119,16 +144,17 @@ export const deepSeekProvider: QaProvider = {
         statusText: response.statusText,
         errorMessage: redactDiagnosticText(error instanceof Error ? error.message : String(error), config.apiKey, privateRequestValues),
       }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
-      return "<unreadable response body>";
+      throw new DeepSeekProviderError("response-read", "问答服务响应无法读取。");
     });
     if (!response.ok) {
       logProviderFailure({
         kind: "http",
         status: response.status,
         statusText: response.statusText,
-        responseBody: redactDiagnosticText(responseBody, config.apiKey, privateRequestValues),
+        responseBodyLength: responseBody.length,
+        responseBodyIsJson: responseBody.trim().startsWith("{") || responseBody.trim().startsWith("["),
       }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
-      throw new Error("问答服务暂时不可用。");
+      throw new DeepSeekProviderError("http", "问答服务暂时不可用。");
     }
     let payload: DeepSeekResponse;
     try {
@@ -141,25 +167,53 @@ export const deepSeekProvider: QaProvider = {
         errorMessage: redactDiagnosticText(error instanceof Error ? error.message : String(error), config.apiKey, privateRequestValues),
         responseBodyLength: responseBody.length,
       }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
-      throw new Error("问答服务返回了无法识别的内容。");
+      throw new DeepSeekProviderError("invalid-response-json", "问答服务返回了无法识别的内容。");
     }
     const choice = payload.choices?.[0];
     const content = choice?.message?.content;
+    const finishReason = choice?.finish_reason ?? null;
+    const hasContent = typeof content === "string" && content.length > 0;
+    const hasReasoningContent = typeof choice?.message?.reasoning_content === "string"
+      && choice.message.reasoning_content.length > 0;
     const usage = payload.usage;
-    if (!content || usage?.prompt_tokens === undefined || usage.completion_tokens === undefined) {
+    if (finishReason === "length") {
+      logProviderFailure({
+        kind: "finish-reason-length",
+        status: response.status,
+        statusText: response.statusText,
+        model: payload.model,
+        finishReason,
+        hasContent,
+        hasReasoningContent,
+        ...(usage ? { usage } : {}),
+      }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
+      throw new DeepSeekProviderError("finish-reason-length", "问答服务输出因长度限制而不完整。");
+    }
+    if (!hasContent) {
+      logProviderFailure({
+        kind: "empty-content",
+        status: response.status,
+        statusText: response.statusText,
+        model: payload.model,
+        finishReason,
+        hasContent,
+        hasReasoningContent,
+        ...(usage ? { usage } : {}),
+      }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
+      throw new DeepSeekProviderError("empty-content", "问答服务未返回回答内容。");
+    }
+    if (usage?.prompt_tokens === undefined || usage.completion_tokens === undefined) {
       logProviderFailure({
         kind: "incomplete-response",
         status: response.status,
         statusText: response.statusText,
         model: payload.model,
         finishReason: choice?.finish_reason ?? null,
-        hasContent: Boolean(content),
-        contentLength: content?.length ?? 0,
-        hasReasoningContent: Boolean(choice?.message?.reasoning_content),
-        reasoningContentLength: choice?.message?.reasoning_content?.length ?? 0,
+        hasContent,
+        hasReasoningContent,
         ...(usage ? { usage } : {}),
       }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
-      throw new Error("问答服务返回的数据不完整。");
+      throw new DeepSeekProviderError("incomplete-response", "问答服务返回的数据不完整。");
     }
     let modelAnswer: ModelAnswer;
     try {
@@ -172,7 +226,7 @@ export const deepSeekProvider: QaProvider = {
         errorMessage: redactDiagnosticText(error instanceof Error ? error.message : String(error), config.apiKey, privateRequestValues),
         contentLength: content.length,
       }, input.diagnosticsEnabled ?? config.diagnosticsEnabled);
-      throw error;
+      throw new DeepSeekProviderError("invalid-model-json", "问答服务返回的回答 JSON 无法识别。");
     }
     const citations = Array.isArray(modelAnswer.citations) ? modelAnswer.citations.flatMap((citation) => {
       if (!citation || typeof citation !== "object") return [];
@@ -188,6 +242,9 @@ export const deepSeekProvider: QaProvider = {
       citations,
       inputTokens: usage.prompt_tokens,
       outputTokens: usage.completion_tokens,
+      finishReason,
+      hasContent,
+      hasReasoningContent,
     };
   },
 };
