@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deepSeekProvider } from "./deepseek";
 
-const input = { modelId: "deepseek-chat", question: "private question", wikiPages: [], sources: [] };
+const input = { diagnosticsEnabled: true, modelId: "deepseek-chat", question: "private question", wikiPages: [], sources: [] };
 const encode = (data: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`);
 
 beforeEach(() => {

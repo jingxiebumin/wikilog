@@ -15,7 +15,7 @@ export default async function AdminAiPage() {
     if (error instanceof AuthError && (error.code === "UNAUTHENTICATED" || error.code === "FORBIDDEN")) notFound();
     redirect("/login");
   }
-  const settings = await getAdminQaSettings();
+  const settings = await getAdminQaSettings(operator);
   const sessions = settings.enabled ? await listAdminQaSessions(operator) : [];
   const firstSession = sessions[0] ? await getAdminQaSession(operator, sessions[0].id) : undefined;
   return (

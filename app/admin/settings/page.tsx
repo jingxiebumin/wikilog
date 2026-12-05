@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { AuthError } from "@/lib/auth/errors";
 import { requireSession } from "@/lib/auth/service";
 import { listAdminTaxonomy } from "@/lib/admin-settings/service";
-import { getAdminQaSettings } from "@/lib/qa";
+import { getAdminQaSettingsView } from "@/lib/qa/settings";
 import { AdminSettingsManager } from "@/components/admin-settings-manager";
 import { AdminLayout } from "@/components/admin/AdminLayout";
 
@@ -17,9 +17,9 @@ export default async function AdminSettingsPage() {
     redirect("/login");
   }
   const taxonomy = await listAdminTaxonomy(session);
-  const qaSettings = await getAdminQaSettings();
+  const qaSettings = await getAdminQaSettingsView(session);
   return (
-    <AdminLayout active="/admin/settings" description="维护文章使用的分类和标签。" title="系统设置">
+    <AdminLayout active="/admin/settings" description="维护 AI 基本设置、问答参数、文章分类和标签。" title="系统设置">
       <AdminSettingsManager initialTaxonomy={taxonomy} initialQaSettings={qaSettings} />
     </AdminLayout>
   );

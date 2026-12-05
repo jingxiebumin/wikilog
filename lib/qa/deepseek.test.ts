@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deepSeekProvider, DeepSeekProviderError } from "./deepseek";
 
-const input = { modelId: "deepseek-chat", question: "事务有什么特性？", wikiPages: [{ slug: "db", title: "数据库", body: "事务组织操作。" }], sources: [{ articleVersionId: "version-id", slug: "db", title: "数据库", url: "/articles/db", contentText: "事务具备原子性。" }] };
+const input = { diagnosticsEnabled: true, modelId: "deepseek-chat", question: "事务有什么特性？", wikiPages: [{ slug: "db", title: "数据库", body: "事务组织操作。" }], sources: [{ articleVersionId: "version-id", slug: "db", title: "数据库", url: "/articles/db", contentText: "事务具备原子性。" }] };
 const answer = { answer: "事务具备原子性。", refused: false, evidence_supported: true, citations: [{ sourceId: "version-id", quote: "事务具备原子性。" }] };
 function response(content: string, finishReason = "stop", reasoning = "") {
   return new Response([

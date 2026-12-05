@@ -220,7 +220,7 @@ export function createQaService(input: {
           await repository.settleQuestion({ adminId: admin.id, messageId: reservation.messageId, status });
         } catch (settlementError) {
           // Preserve a generic error even if storing the failure also fails.
-          logQaDiagnostic("messages.record-provider-failure", settlementError);
+          await logQaDiagnostic("messages.record-provider-failure", settlementError, runtime.settings.diagnosticLoggingEnabled);
         }
         throw new AuthError("MODEL_UNAVAILABLE", status === "timed_out" ? "问答请求超时，请主动重试。" : "问答暂时无法完成，请稍后重试。");
       }
@@ -254,7 +254,7 @@ export function createQaService(input: {
       } catch (error) {
         if (signal?.aborted) {
           try { await repository.settleQuestion({ adminId: admin.id, messageId: reservation.messageId, status: "failed" }); }
-          catch (settlementError) { logQaDiagnostic("messages.record-cancelled-request", settlementError); }
+          catch (settlementError) { await logQaDiagnostic("messages.record-cancelled-request", settlementError, runtime.settings.diagnosticLoggingEnabled); }
           throw new AuthError("MODEL_UNAVAILABLE", "问答请求已取消。");
         }
         throw error;
@@ -292,7 +292,7 @@ export function createQaService(input: {
         settled = true;
         try {
           await repository.settleQuestion({ adminId: admin.id, messageId: reservation.messageId, status });
-        } catch (error) { logQaDiagnostic("messages.record-stream-failure", error); }
+        } catch (error) { await logQaDiagnostic("messages.record-stream-failure", error, runtime.settings.diagnosticLoggingEnabled); }
       };
       try {
         yield { type: "start", messageId: reservation.messageId, sessionId: reservation.sessionId };

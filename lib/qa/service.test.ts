@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Session } from "@/lib/auth/types";
 import { createQaService, type QaProvider, type QaRepository, type QaWikiPage } from "./service";
+import { QA_SETTINGS_DEFAULTS } from "./settings";
 
 const admin = (role: "admin" | "reader" = "admin"): Session => ({
   id: "00000000-0000-4000-8000-000000000001",
@@ -44,6 +45,21 @@ const dependencies = (overrides: Partial<Parameters<typeof createQaService>[0]> 
 };
 
 describe("admin article Q&A service", () => {
+  it.each([false, true])("passes the server diagnostic snapshot to the provider and settlement errors: %s", async (diagnosticLoggingEnabled) => {
+    const { service, complete, searchPublishedSources, repository } = dependencies({
+      settings: { ...QA_SETTINGS_DEFAULTS, enabled: true, diagnosticLoggingEnabled },
+    });
+    searchPublishedSources.mockResolvedValue([{ articleVersionId: "version", slug: "article", title: "文章", url: "/articles/article", contentText: "原文证据。" }]);
+    complete.mockRejectedValue(new Error("private provider answer"));
+    vi.mocked(repository.settleQuestion).mockRejectedValue(Object.assign(new Error("private database query Cookie=secret"), { code: "08006" }));
+    const logger = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(service.ask(admin(), { question: "private question" })).rejects.toMatchObject({ code: "MODEL_UNAVAILABLE" });
+      expect(complete).toHaveBeenCalledWith(expect.objectContaining({ diagnosticsEnabled: diagnosticLoggingEnabled }));
+      expect(logger).toHaveBeenCalledTimes(diagnosticLoggingEnabled ? 1 : 0);
+      expect(JSON.stringify(logger.mock.calls)).not.toMatch(/private|Cookie|secret/);
+    } finally { logger.mockRestore(); }
+  });
   it("rejects session setting updates for inactive admins and disabled Q&A", async () => {
     const { service, repository } = dependencies();
     await expect(service.updateThinkingMode({ ...admin(), status: "disabled" } as Session, "session", "enabled")).rejects.toMatchObject({ code: "FORBIDDEN" });

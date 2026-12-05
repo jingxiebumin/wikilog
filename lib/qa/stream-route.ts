@@ -21,7 +21,7 @@ export async function createQaSseResponse(generator: AsyncGenerator<QaStreamEven
           controller.close();
         } else controller.enqueue(encodeQaSseEvent(next.value));
       } catch (error) {
-        logQaDiagnostic("stream.route", error);
+        await logQaDiagnostic("stream.route", error);
         if (active) {
           controller.enqueue(encodeQaSseEvent({ type: "error", code: "MODEL_UNAVAILABLE", message: "问答暂时无法完成，请稍后重试。" }));
           active = false;

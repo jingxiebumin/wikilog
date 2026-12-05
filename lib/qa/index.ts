@@ -1,4 +1,5 @@
 import "server-only";
+import type { Session } from "@/lib/auth/types";
 import { hasDatabase } from "@/lib/db";
 import { readQaConfig } from "./config";
 import { deepSeekProvider } from "./deepseek";
@@ -16,7 +17,7 @@ const service = createQaService({
       const runtime = computeQaRuntimeStatus(settings, env, hasDatabase);
       return { settings, available: runtime.available, modelIds: env.modelIds };
     } catch {
-      return { settings: { ...QA_SETTINGS_DEFAULTS }, available: false, modelIds: env.modelIds };
+      return { settings: { ...QA_SETTINGS_DEFAULTS, diagnosticLoggingEnabled: false }, available: false, modelIds: env.modelIds };
     }
   },
 });
@@ -28,8 +29,8 @@ export const askAdminQaQuestion = service.ask;
 export const askAdminQaQuestionStream = service.askStream;
 export const updateAdminQaThinkingMode = service.updateThinkingMode;
 
-export async function getAdminQaSettings() {
-  const view = await getAdminQaSettingsView();
+export async function getAdminQaSettings(session: Session) {
+  const view = await getAdminQaSettingsView(session);
   return {
     ...view,
     enabled: view.available,

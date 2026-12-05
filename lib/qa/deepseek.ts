@@ -1,6 +1,7 @@
 import "server-only";
 import type { QaProvider, QaProviderResult } from "./service";
 import { readQaConfig } from "./config";
+import { logQaProviderDiagnostic as logProviderFailure, resolveQaDiagnosticsEnabled } from "./diagnostics";
 import { parseDeepSeekSse, DeepSeekSseParserError, type DeepSeekSseChunk, type DeepSeekUsage } from "./sse";
 import { parseQaModelAnswer, QaStreamError } from "./model-answer";
 
@@ -24,18 +25,15 @@ export class DeepSeekProviderError extends Error {
   get code(): DeepSeekProviderErrorKind { return this.kind; }
 }
 
-function logProviderFailure(details: Record<string, unknown>, enabled: boolean): void {
-  if (enabled) console.error("[admin-qa] DeepSeek provider request failed", details);
-}
-
 export const deepSeekProvider: QaProvider = {
   // Legacy JSON API consumers still use the same upstream streaming transport.
   async complete(input): Promise<QaProviderResult> {
+    const diagnosticsEnabled = await resolveQaDiagnosticsEnabled(input.diagnosticsEnabled);
     let content = "";
     let finishReason: string | null = null;
     let hasReasoningContent = false;
     let usage: DeepSeekUsage = {};
-    for await (const chunk of deepSeekProvider.stream!(input)) {
+    for await (const chunk of deepSeekProvider.stream!({ ...input, diagnosticsEnabled })) {
       if (chunk.content) content += chunk.content;
       if (chunk.reasoningContent) hasReasoningContent = true;
       if (chunk.finishReason != null) finishReason = chunk.finishReason;
@@ -56,7 +54,7 @@ export const deepSeekProvider: QaProvider = {
       };
     } catch (error) {
       logProviderFailure({ kind: error instanceof QaStreamError ? error.code : error instanceof DeepSeekProviderError ? error.kind : "incomplete-response",
-        hasContent: Boolean(content), hasReasoningContent }, input.diagnosticsEnabled ?? readQaConfig().diagnosticsEnabled);
+        hasContent: Boolean(content), hasReasoningContent }, diagnosticsEnabled);
       if (error instanceof QaStreamError) throw new DeepSeekProviderError(error.code as DeepSeekProviderErrorKind, "问答服务返回的回答 JSON 无法识别。");
       throw error;
     }
@@ -64,7 +62,7 @@ export const deepSeekProvider: QaProvider = {
 
   async *stream(input): AsyncGenerator<DeepSeekSseChunk> {
     const config = readQaConfig();
-    const diagnosticsEnabled = input.diagnosticsEnabled ?? config.diagnosticsEnabled;
+    const diagnosticsEnabled = await resolveQaDiagnosticsEnabled(input.diagnosticsEnabled);
     if (!config.apiKey || !config.modelIds.includes(input.modelId)) {
       logProviderFailure({ kind: "configuration", hasApiKey: Boolean(config.apiKey), modelAllowed: config.modelIds.includes(input.modelId) }, diagnosticsEnabled);
       throw new DeepSeekProviderError("configuration", "问答服务配置无效。");
