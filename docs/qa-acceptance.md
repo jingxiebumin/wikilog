@@ -68,14 +68,14 @@ start 前的授权、配置、输入和所有权错误返回安全 HTTP 错误�
 
 | 验证 | 结果 |
 | --- | --- |
-| `npm test` | 59 个测试文件、359 项测试全部通过；本轮显式启用并包含 3 项真实 PostgreSQL 用例，无跳过 |
+| `npm test` | 59 个测试文件、369 项测试通过；未设置 `QA_TEST_DATABASE_URL` 时 3 项真实 PostgreSQL 用例按设计跳过 |
 | `npm run lint` | 通过 |
 | `npm run typecheck` | 通过 |
 | `npm run build` | 通过，生产编译、类型检查和页面生成完成 |
-| PostgreSQL 独立验收 | 3 项通过：真实多连接并发配额、来源下架后的拒答结算、取消回滚 |
+| PostgreSQL 独立验收 | 显式设置本地 `QA_TEST_DATABASE_URL` 后 3 项通过：真实多连接并发配额、来源下架后的拒答结算、取消回滚 |
 | 临时 schema 清理 | 验证本地数据库中 `qa_acceptance_*` schema 数量为 0 |
 
-迁移测试、provider/解析器/service/路由/仓储/设置、管理员 UI、Markdown、权限、并发、
+迁移测试、provider/解析器/service/路由/仓储/设置、管理员 UI、Markdown、Unicode 输入与增量、权限、并发、
 超时与取消用例均包含在上述测试中。没有执行真实 DeepSeek API 调用，未验证供应商在线响应质量。
 
 真实 PostgreSQL 用例需显式提供本地 `QA_TEST_DATABASE_URL`，
@@ -85,7 +85,7 @@ start 前的授权、配置、输入和所有权错误返回安全 HTTP 错误�
 
 ## 修改文件
 
-本轮共修改或新增 27 个文件。
+本轮在上次验收基础上新增 Unicode 输入/增量修复、历史引用状态展示及对应测试；上次验收中的 27 个文件清单仍保留，新增文件与变更如下。
 
 ### 实现与迁移
 
@@ -122,3 +122,13 @@ start 前的授权、配置、输入和所有权错误返回安全 HTTP 错误�
 - `docs/product-scope.md`
 - `docs/qa-acceptance.md`
 - `docs/qa-stream-protocol.md`
+
+## 本轮收尾修复（2026-12-05）
+
+- 修复 AnswerDeltaProjector 在原始或 JSON 转义 emoji 位于回答末尾时漏发最后字符的问题；测试覆盖单块、分块、转义和最终拼接。
+- 页面移除 textarea 的 UTF-16 `maxLength`，改用共享 Unicode 码点计数和完整码点截断；服务端继续使用同一口径。
+- 历史 citation 读取时重新判断当前发布版本、正文片段和文章状态，标记 `current`、`changed` 或 `unavailable`；页面在失效时不提供当前文章链接，保留并展示当时引用片段。没有新增历史版本公开访问，也没有公开下架/删除正文。
+- 本轮未调用真实 DeepSeek、未修改运行设置或部署开关；真实供应商、目标部署和三角色人工验收仍待完成。
+
+本轮收尾后相关回归测试共 369 项通过；未提供本地 PostgreSQL 连接时会保留 3 项真实多连接验收为 skipped，
+本轮已使用本地临时 schema 显式运行并通过它们。
