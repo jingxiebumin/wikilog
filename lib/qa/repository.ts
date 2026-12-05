@@ -106,8 +106,23 @@ async function expireStaleQuestionsForAdmin(adminId: string): Promise<void> {
 
 async function citationsForMessage(messageId: string): Promise<QaCitation[]> {
   const result = await database().query<QueryResultRow & QaCitation>(`
-    SELECT id, article_version_id AS "articleVersionId", slug, title, url, quote
-    FROM qa_citations WHERE message_id = $1 AND del_flag = false ORDER BY created_at, id
+    SELECT citation.id, citation.article_version_id AS "articleVersionId", citation.slug, citation.title,
+      citation.url, citation.quote,
+      CASE
+        WHEN article.id IS NULL OR article.del_flag OR article.deleted_at IS NOT NULL OR article.archived_at IS NOT NULL
+          OR category.id IS NULL OR category.del_flag
+          OR article.current_published_version_id IS NULL OR version.id IS NULL
+          OR version.status <> 'published' OR version.del_flag THEN 'unavailable'
+        WHEN article.current_published_version_id <> citation.article_version_id THEN 'changed'
+        WHEN position(citation.quote IN version.content_text) = 0 THEN 'changed'
+        ELSE 'current'
+      END AS availability
+    FROM qa_citations citation
+    LEFT JOIN article_versions version ON version.id = citation.article_version_id
+    LEFT JOIN articles article ON article.id = version.article_id
+    LEFT JOIN categories category ON category.id = article.category_id
+    WHERE citation.message_id = $1 AND citation.del_flag = false
+    ORDER BY citation.created_at, citation.id
   `, [messageId]);
   return result.rows;
 }

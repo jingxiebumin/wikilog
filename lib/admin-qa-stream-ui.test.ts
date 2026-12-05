@@ -32,6 +32,20 @@ async function start(send: ReturnType<typeof transport>["send"]) {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("管理员问答 SSE 页面", () => {
+  it("uses Unicode code points for input trimming and counter, including emoji at the configured boundary", () => {
+    render(createElement(AdminQa, { ...props, questionMaxChars: 3 }));
+    const textarea = screen.getByRole("textbox", { name: "问题" }) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "🙂😀🚀" } });
+    expect(textarea.value).toBe("🙂😀🚀");
+    expect(screen.getByText("3 / 3")).toBeTruthy();
+    fireEvent.change(textarea, { target: { value: "🙂😀🚀A" } });
+    expect(textarea.value).toBe("🙂😀🚀");
+    expect(screen.getByText("3 / 3")).toBeTruthy();
+    fireEvent.change(textarea, { target: { value: "中文🙂" } });
+    expect(textarea.value).toBe("中文🙂");
+    expect(screen.getByText("3 / 3")).toBeTruthy();
+  });
+
   it("selects and submits the saved default model even when it is not first in the allowlist", async () => {
     const { fetchMock, send } = transport();
     render(createElement(AdminQa, { ...props, models: ["deepseek-chat", "deepseek-reasoner"], defaultModelId: "deepseek-reasoner", canSelectModel: true }));

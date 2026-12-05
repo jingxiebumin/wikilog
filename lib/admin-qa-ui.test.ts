@@ -106,12 +106,33 @@ describe("管理员问答引用文章", () => {
     expect(screen.getAllByRole("link", { name: "Redis 入门" })).toHaveLength(1);
     expect(screen.getByRole("link", { name: "Redis 入门" }).getAttribute("href")).toBe("/articles/103");
     expect(screen.getByRole("link", { name: "Docker 实战" }).getAttribute("href")).toBe("/articles/94");
-    expect(citationList.textContent).not.toContain("Redis 是内存数据库。");
-    expect(citationList.textContent).not.toContain("Redis 支持丰富的数据结构。");
-    expect(citationList.textContent).not.toContain("应用可以使用 Redis 缓存。");
+    expect(citationList.textContent).toContain("查看当时引用片段");
+    fireEvent.click(screen.getAllByText("查看当时引用片段")[0]);
+    expect(citationList.textContent).toContain("Redis 是内存数据库。");
+    expect(citationList.textContent).toContain("Redis 支持丰富的数据结构。");
+    expect(citationList.textContent).toContain("应用可以使用 Redis 缓存。");
     expect(screen.queryByRole("button", { name: /引用了/ })).toBeNull();
     expect(screen.queryByText("输入")).toBeNull();
     expect(screen.queryByText("输出")).toBeNull();
     expect(screen.queryByText("tokens")).toBeNull();
+  });
+
+  it("marks changed and unavailable historical sources without linking to current article content", () => {
+    render(createElement(AdminQa, {
+      enabled: true,
+      models: ["deepseek-chat"],
+      canSelectModel: false,
+      initialSessions: [session],
+      initialMessages: [{ id: "message-2", question: "问题", answer: "回答", status: "succeeded", modelId: "deepseek-chat", inputTokens: 1, outputTokens: 1, createdAt: "2026-12-01", citations: [
+        { id: "changed", articleVersionId: "v1", slug: "changed", title: "已更新文章", url: "/articles/changed", quote: "旧原文", availability: "changed" },
+        { id: "unavailable", articleVersionId: "v2", slug: "unavailable", title: "已下架文章", url: "/articles/unavailable", quote: "下架前原文", availability: "unavailable" },
+      ] }],
+    }));
+    expect(screen.queryByRole("link", { name: "已更新文章" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "已下架文章" })).toBeNull();
+    expect(screen.getByText("来源已更新，当前页面可能与回答依据不同。")).toBeTruthy();
+    expect(screen.getByText("来源已下架或删除，当前页面不可用。")).toBeTruthy();
+    expect(screen.getByText("旧原文")).toBeTruthy();
+    expect(screen.getByText("下架前原文")).toBeTruthy();
   });
 });

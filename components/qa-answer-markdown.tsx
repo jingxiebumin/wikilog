@@ -4,11 +4,11 @@ import { Fragment, useMemo, type ReactNode } from "react";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Nodes, Definition } from "mdast";
 
-type AnswerCitation = { url: string };
+type AnswerCitation = { url: string; availability?: "current" | "changed" | "unavailable" };
 
 /** Only links already supplied by the server's verified citation data can become anchors. */
 function citationLinks(citations: readonly AnswerCitation[]): Set<string> {
-  return new Set(citations.map(({ url }) => url)
+  return new Set(citations.filter(({ availability }) => availability !== "changed" && availability !== "unavailable").map(({ url }) => url)
     .filter((url) => /^\/articles\/[a-zA-Z0-9_-]+(?:\?version=[a-zA-Z0-9_-]+)?$/u.test(url)));
 }
 

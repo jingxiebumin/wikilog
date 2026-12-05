@@ -11,6 +11,7 @@ import { toast } from "@/components/toast";
 import { QaAnswerMarkdown } from "@/components/qa-answer-markdown";
 
 import { QaClientStreamError, qaStreamErrorMessage, readQaStream } from "@/lib/qa/client-stream";
+import { countQaQuestionChars, limitQaQuestionChars } from "@/lib/qa/question-length";
 
 type SessionSummary = Omit<QaSession, "messages">;
 type UiStatus = "queued" | "thinking" | "generating" | "succeeded" | "refused" | "failed" | "timed_out" | "cancelled";
@@ -118,7 +119,7 @@ export function AdminQa({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (locked.current || !question.trim() || Array.from(question).length > questionMaxChars) return;
+    if (locked.current || !question.trim() || countQaQuestionChars(question) > questionMaxChars) return;
     locked.current = true;
     setBusy(true);
     setGenerating(true);
@@ -249,13 +250,13 @@ export function AdminQa({
           <label className="mb-2 flex items-center gap-2 text-xs text-zinc-600"><input aria-label="深度思考" type="checkbox" checked={thinkingMode === "enabled"} disabled={busy} onChange={(event) => void changeThinkingMode(event.target.checked)} />深度思考{modeSaving ? <span role="status">保存中…</span> : null}</label>
           {canSelectModel ? <label className="mb-2 flex items-center justify-end gap-2 text-xs text-zinc-500"><span>模型</span><select className={`${FORM_SELECT_CLASS} h-8 w-auto min-w-36 text-xs`} disabled={busy} onChange={(event) => setModelId(event.target.value)} value={modelId}>{models.map((model) => <option key={model} value={model}>{model}</option>)}</select></label> : null}
           <div className="flex items-end gap-2.5">
-            <textarea aria-label="问题" className="flex-1 min-h-[38px] max-h-[96px] rounded-xl border border-zinc-300 bg-white/95 px-3.5 py-2 text-sm leading-snug text-gray-900 placeholder:text-zinc-400 focus:border-[#1B4332] focus:ring-2 focus:ring-[#1B4332]/15 focus:outline-none resize-none thin-scrollbar" maxLength={questionMaxChars} onChange={(event) => setQuestion(event.target.value)} onKeyDown={handleQuestionKeyDown} placeholder="输入你的问题…" rows={1} value={question} />
-            <Button className="h-9 shrink-0 px-4" disabled={busy || !question.trim() || Array.from(question).length > questionMaxChars} icon={<Send aria-hidden="true" className="h-4 w-4" />} type="submit" variant="primary">{busy ? "处理中…" : "提问"}</Button>
+          <textarea aria-label="问题" className="flex-1 min-h-[38px] max-h-[96px] rounded-xl border border-zinc-300 bg-white/95 px-3.5 py-2 text-sm leading-snug text-gray-900 placeholder:text-zinc-400 focus:border-[#1B4332] focus:ring-2 focus:ring-[#1B4332]/15 focus:outline-none resize-none thin-scrollbar" onChange={(event) => setQuestion(limitQaQuestionChars(event.target.value, questionMaxChars))} onKeyDown={handleQuestionKeyDown} placeholder="输入你的问题…" rows={1} value={question} />
+            <Button className="h-9 shrink-0 px-4" disabled={busy || !question.trim() || countQaQuestionChars(question) > questionMaxChars} icon={<Send aria-hidden="true" className="h-4 w-4" />} type="submit" variant="primary">{busy ? "处理中…" : "提问"}</Button>
             {generating ? <Button onClick={() => abortRef.current?.abort()} type="button" variant="neutral">取消生成</Button> : null}
           </div>
           <div className="mt-1.5 flex items-center justify-between gap-3 text-[11px] text-zinc-400">
             <span>回答仅基于已发布文章和已发布页面；证据不足时会明确说明。</span>
-            <span className="shrink-0">{Array.from(question).length} / {questionMaxChars.toLocaleString("zh-CN")}</span>
+            <span className="shrink-0">{countQaQuestionChars(question)} / {questionMaxChars.toLocaleString("zh-CN")}</span>
           </div>
         </form>
       </section>
@@ -274,7 +275,7 @@ export function AdminQa({
   function handleQuestionKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      if (question.trim() && !busy && Array.from(question).length <= questionMaxChars) {
+      if (question.trim() && !busy && countQaQuestionChars(question) <= questionMaxChars) {
         event.currentTarget.form?.requestSubmit();
       }
     }
@@ -284,7 +285,12 @@ export function AdminQa({
 function QaMessageView({ message }: { message: UiMessage }) {
   const status: UiStatus = message.uiStatus ?? (message.status === "processing" ? "generating" : message.status);
   const pending = status === "queued" || status === "thinking" || status === "generating";
-  const citedArticles = [...new Map(message.citations.map((citation) => [citation.slug, citation])).values()];
+  const citedArticles = [...message.citations.reduce((groups, citation) => {
+    const existing = groups.get(citation.slug);
+    if (existing) existing.quotes.push(citation.quote);
+    else groups.set(citation.slug, { citation, quotes: [citation.quote] });
+    return groups;
+  }, new Map<string, { citation: QaMessage["citations"][number]; quotes: string[] }>()).values()];
   const statusText = {
     queued: "排队中…", thinking: "正在思考…", generating: "正在生成…", succeeded: "成功", refused: "拒答",
     failed: "请求失败，请主动重试。", timed_out: "请求超时，请主动重试。", cancelled: "已取消生成，可重新提问。",
@@ -304,7 +310,17 @@ function QaMessageView({ message }: { message: UiMessage }) {
           {citedArticles.length > 0 ? <div className="qa-citations mt-2 text-[11px] text-zinc-400">
             <p className="m-0">来源文章</p>
             <ul aria-label="引用文章" className="m-0 mt-1 list-disc space-y-1 pl-5">
-              {citedArticles.map((citation) => <li key={citation.slug}><a className="font-medium text-[#1B4332] hover:underline" href={citation.url}>{citation.title}</a></li>)}
+              {citedArticles.map(({ citation, quotes }) => <li key={citation.slug}>
+                {citation.availability === "changed" || citation.availability === "unavailable"
+                  ? <span className="font-medium text-zinc-600">{citation.title}</span>
+                  : <a className="font-medium text-[#1B4332] hover:underline" href={citation.url}>{citation.title}</a>}
+                {citation.availability === "changed" ? <span className="ml-2">来源已更新，当前页面可能与回答依据不同。</span> : null}
+                {citation.availability === "unavailable" ? <span className="ml-2">来源已下架或删除，当前页面不可用。</span> : null}
+                <details className="mt-1">
+                  <summary className="cursor-pointer">查看当时引用片段</summary>
+                  <blockquote className="mt-1 border-l-2 border-zinc-200 pl-2 whitespace-pre-wrap">{quotes.join("\n")}</blockquote>
+                </details>
+              </li>)}
             </ul>
           </div> : null}
         </div>

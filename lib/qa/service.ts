@@ -6,6 +6,7 @@ import { logQaDiagnostic } from "./diagnostics";
 import { QA_SETTINGS_DEFAULTS, QA_THINKING_MODES, type QaBusinessSettings } from "./settings";
 import type { DeepSeekSseChunk, QaStreamEvent } from "./sse";
 import { AnswerDeltaProjector, parseQaModelAnswer, QaStreamError } from "./model-answer";
+import { countQaQuestionChars } from "./question-length";
 
 export type QaThinkingMode = "disabled" | "enabled";
 
@@ -16,6 +17,7 @@ export type QaCitation = {
   title: string;
   url: string;
   quote: string;
+  availability?: "current" | "changed" | "unavailable";
 };
 
 export type QaSource = Omit<QaCitation, "id" | "quote"> & { contentText: string };
@@ -149,7 +151,7 @@ export function createQaService(input: {
       const admin = requireAdmin(session);
       const runtime = await resolveRuntime();
       requireEnabled(runtime.available);
-      if (typeof input.question !== "string" || !input.question.trim() || Array.from(input.question).length > runtime.settings.questionMaxChars) {
+      if (typeof input.question !== "string" || !input.question.trim() || countQaQuestionChars(input.question) > runtime.settings.questionMaxChars) {
         throw new AuthError("INVALID_INPUT", `问题不能为空且不能超过 ${runtime.settings.questionMaxChars.toLocaleString("zh-CN")} 个字符。`);
       }
       const selectedModel = input.modelId ?? runtime.settings.defaultModelId ?? modelId;

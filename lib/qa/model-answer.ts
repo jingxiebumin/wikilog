@@ -46,13 +46,22 @@ export class AnswerDeltaProjector {
   push(chunk: string): string {
     let output = "";
     const append = (text: string) => {
-      for (const char of text) {
-        const code = char.charCodeAt(0);
+      // Work in UTF-16 code units so a complete code point in one network chunk
+      // is emitted immediately, while a lone high surrogate can wait for the next chunk.
+      for (let index = 0; index < text.length; index += 1) {
+        const code = text.charCodeAt(index);
+        const unit = text[index];
         if (this.highSurrogate) {
-          output += this.highSurrogate + char;
+          if (code >= 0xdc00 && code <= 0xdfff) {
+            output += this.highSurrogate + unit;
+            this.highSurrogate = "";
+            continue;
+          }
+          output += this.highSurrogate;
           this.highSurrogate = "";
-        } else if (code >= 0xd800 && code <= 0xdbff) this.highSurrogate = char;
-        else output += char;
+        }
+        if (code >= 0xd800 && code <= 0xdbff) this.highSurrogate = unit;
+        else output += unit;
       }
     };
     for (const char of chunk) {

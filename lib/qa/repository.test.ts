@@ -193,6 +193,25 @@ describe("Q&A repository", () => {
     expect(new Set(citationIds).size).toBe(2);
   });
 
+  it("marks historical citations as current, changed or unavailable without deleting saved quotes", async () => {
+    const sessionId = await createSession();
+    const question = await qaRepository.beginQuestion({ adminId, sessionId, question: "question", day: "2026-11-15" });
+    await qaRepository.settleQuestion({
+      adminId,
+      messageId: question.messageId,
+      status: "succeeded",
+      answer: "answer",
+      citations: [{ articleVersionId, slug: "article", title: "Article", url: "/articles/article", quote: "数据库事务保证状态变更的一致性。" }],
+    });
+    await expect(qaRepository.getSession(adminId, sessionId)).resolves.toMatchObject({ messages: [{ citations: [{ availability: "current", quote: "数据库事务保证状态变更的一致性。" }] }] });
+
+    await database.query("UPDATE article_versions SET content_text = '更新后的文章正文' WHERE id = $1", [articleVersionId]);
+    await expect(qaRepository.getSession(adminId, sessionId)).resolves.toMatchObject({ messages: [{ citations: [{ availability: "changed", quote: "数据库事务保证状态变更的一致性。" }] }] });
+
+    await database.query("UPDATE articles SET archived_at = now() WHERE current_published_version_id = $1", [articleVersionId]);
+    await expect(qaRepository.getSession(adminId, sessionId)).resolves.toMatchObject({ messages: [{ citations: [{ availability: "unavailable", quote: "数据库事务保证状态变更的一致性。" }] }] });
+  });
+
   it("returns messages in server-assigned submission order rather than timestamp order", async () => {
     const sessionId = await createSession();
     const first = await qaRepository.beginQuestion({ adminId, sessionId, question: "first", day: "2026-11-15" });
