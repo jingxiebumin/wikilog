@@ -32,6 +32,22 @@ async function start(send: ReturnType<typeof transport>["send"]) {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("管理员问答 SSE 页面", () => {
+  it("keeps incomplete streamed Markdown as text and only renders controlled Markdown after done", async () => {
+    const { send } = transport();
+    const { container } = render(createElement(AdminQa, props));
+    submit(); await start(send);
+    await send({ type: "delta", content: '**未完成的粗体\n```html\n<img src=x onerror=alert(1)>' });
+    await waitFor(() => expect(container.querySelector(".qa-answer")?.textContent).toContain("**"));
+    expect(container.querySelector(".qa-answer-markdown, .qa-answer strong, .qa-answer img, .qa-answer pre")).toBeNull();
+    await send({ ...done, answer: '# 中文回答\n\n最终**加粗文字**，参见 [伪造来源](/articles/999)。\n\n```html\n<script>仅为代码</script>\n```' });
+    expect(await screen.findByRole("heading", { name: "中文回答", level: 2 })).toBeTruthy();
+    expect(container.querySelector(".qa-answer strong")?.textContent).toBe("加粗文字");
+    expect(container.querySelector(".qa-answer pre code")?.textContent).toBe("<script>仅为代码</script>");
+    expect(container.querySelector("script, img")).toBeNull();
+    expect(screen.queryByRole("link", { name: "伪造来源" })).toBeNull();
+    expect(screen.getByRole("link", { name: "来源文章标题" }).getAttribute("href")).toBe("/articles/103");
+  });
+
   it("shows queued/thinking/generating states, types safe deltas, replaces them on done and preserves citations", async () => {
     const { send, fetchMock } = transport();
     const { container } = render(createElement(AdminQa, props));

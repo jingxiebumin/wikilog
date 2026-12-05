@@ -513,6 +513,23 @@ input:focus-visible {
 .article-editor-dialog .dialogHeader > button { width: 34px; min-height: 34px; padding: 0; color: var(--ink); background: var(--surface-soft); font-size: 20px; }
 .temporary-password { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 10px; color: var(--ink-soft); background: var(--green-soft); border-left: 3px solid var(--green); font-size: 11px; }
 .temporary-password code { color: var(--ink); font-family: var(--mono); font-size: 13px; user-select: all; }
+
+/* Controlled model-answer Markdown; all selectors and attributes are application-owned. */
+.qa-answer-markdown > :first-child { margin-top: 0; }
+.qa-answer-markdown > :last-child { margin-bottom: 0; }
+.qa-answer-markdown p { margin: 0.65em 0; }
+.qa-answer-markdown :is(h2, h3, h4, h5, h6) { margin: 1em 0 0.5em; font-weight: 600; line-height: 1.5; }
+.qa-answer-markdown h2 { font-size: 1.2em; }
+.qa-answer-markdown h3 { font-size: 1.1em; }
+.qa-answer-markdown :is(ul, ol) { margin: 0.65em 0; padding-left: 1.5em; }
+.qa-answer-markdown ul { list-style: disc; }
+.qa-answer-markdown ol { list-style: decimal; }
+.qa-answer-markdown li { margin: 0.25em 0; }
+.qa-answer-markdown blockquote { margin: 0.8em 0; padding-left: 1em; border-left: 3px solid #d4d4d8; color: #52525b; }
+.qa-answer-markdown code { font-family: var(--mono); font-size: 0.9em; background: #f4f4f5; padding: 0.1em 0.3em; border-radius: 0.25em; }
+.qa-answer-markdown pre { max-width: 100%; overflow-x: auto; margin: 0.8em 0; padding: 0.9em; border-radius: 0.5em; background: #f4f4f5; white-space: pre; overflow-wrap: normal; }
+.qa-answer-markdown pre code { background: transparent; padding: 0; border-radius: 0; }
+.qa-answer-markdown a { color: #1b4332; text-decoration: underline; text-underline-offset: 2px; }
 .admin-article-manager { display: flex; flex-direction: column; gap: 18px; }
 .article-upload-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 360px) auto; align-items: end; gap: 16px; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
 .article-upload-form h2, .admin-article-list > h2 { margin: 0; font-size: 18px; }

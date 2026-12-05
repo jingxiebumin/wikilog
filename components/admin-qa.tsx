@@ -8,6 +8,7 @@ import { FORM_SELECT_CLASS } from "@/components/ui/FormControls";
 import { Button } from "@/components/ui/Button";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { toast } from "@/components/toast";
+import { QaAnswerMarkdown } from "@/components/qa-answer-markdown";
 
 import { QaClientStreamError, qaStreamErrorMessage, readQaStream } from "@/lib/qa/client-stream";
 
@@ -295,8 +296,9 @@ function QaMessageView({ message }: { message: UiMessage }) {
       <div className="flex justify-start">
         <div className="qa-answer-card max-w-[88%] rounded-2xl rounded-tl-sm bg-white/95 border border-zinc-200/80 p-4 shadow-2xs text-sm text-zinc-800 leading-relaxed space-y-3">
           <p role="status" className="m-0 text-xs text-zinc-500">{message.errorText ?? statusText}</p>
-          {((status === "succeeded" || status === "refused" || pending) && message.answer)
-            ? <p className="qa-answer m-0 whitespace-pre-wrap break-words">{message.answer}</p> : null}
+          {message.answer && (status === "succeeded" || status === "refused")
+            ? <QaAnswerMarkdown answer={message.answer} citations={message.citations} />
+            : pending && message.answer ? <p className="qa-answer m-0 whitespace-pre-wrap break-words">{message.answer}</p> : null}
           {citedArticles.length > 0 ? <div className="qa-citations mt-2 text-[11px] text-zinc-400">
             <p className="m-0">来源文章</p>
             <ul aria-label="引用文章" className="m-0 mt-1 list-disc space-y-1 pl-5">
