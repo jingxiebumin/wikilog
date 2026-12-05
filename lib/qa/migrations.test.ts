@@ -1,0 +1,57 @@
+import { readFile, readdir } from "node:fs/promises";
+import path from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import { describe, expect, it } from "vitest";
+
+const migrations = path.join(process.cwd(), "db/migrations");
+async function files() { return (await readdir(migrations)).filter((file) => /^\d+_.*\.sql$/.test(file)).sort(); }
+async function apply(database: PGlite, names: string[]) {
+  for (const name of names) {
+    await database.transaction(async (tx) => { await tx.exec(await readFile(path.join(migrations, name), "utf8")); });
+  }
+}
+
+describe("Q&A migration compatibility", () => {
+  it("migrates an empty database with explicit safe defaults and a configurable question ceiling", async () => {
+    const database = new PGlite();
+    try {
+      await apply(database, await files());
+      expect((await database.query("SELECT enabled, default_thinking_mode, diagnostic_logging_enabled, question_max_chars, request_timeout_seconds FROM ai_qa_settings")).rows).toEqual([{ enabled: false, default_thinking_mode: "disabled", diagnostic_logging_enabled: true, question_max_chars: 2000, request_timeout_seconds: 60 }]);
+      const defaults = await database.query<{ table_name: string; column_default: string }>("SELECT table_name, column_default FROM information_schema.columns WHERE column_name = 'thinking_mode' AND table_name IN ('qa_sessions', 'qa_messages') ORDER BY table_name");
+      expect(defaults.rows).toEqual([{ table_name: "qa_messages", column_default: "'disabled'::text" }, { table_name: "qa_sessions", column_default: "'disabled'::text" }]);
+    } finally { await database.close(); }
+  });
+
+  it.each(["0018", "0019", "0020"])("preserves existing sessions, messages, citations and quotas when upgrading from before %s", async (boundary) => {
+    const database = new PGlite();
+    try {
+      const names = await files();
+      await apply(database, names.filter((name) => name < boundary));
+      const user = (await database.query<{ id: string }>("INSERT INTO users (email, display_name, password_hash, role, status) VALUES ('admin@example.test', 'Admin', 'hash', 'admin', 'active') RETURNING id")).rows[0].id;
+      const category = (await database.query<{ id: string }>("INSERT INTO categories (slug, name) VALUES ('engineering', '工程') RETURNING id")).rows[0].id;
+      const article = (await database.query<{ id: string }>("INSERT INTO articles (slug, category_id) VALUES ('legacy-article', $1) RETURNING id", [category])).rows[0].id;
+      const version = (await database.query<{ id: string }>("INSERT INTO article_versions (article_id, version_number, status, title, summary, content_text, cover, read_minutes, published_at) VALUES ($1, 1, 'published', '旧文章', '摘要', '旧原文', 'content', 1, now()) RETURNING id", [article])).rows[0].id;
+      const session = (await database.query<{ id: string }>("INSERT INTO qa_sessions (admin_id, title, next_submission_sequence) VALUES ($1, '旧会话', 2) RETURNING id", [user])).rows[0].id;
+      const message = (await database.query<{ id: string }>("INSERT INTO qa_messages (session_id, admin_id, quota_day, submission_sequence, question, answer, status, model_id, input_tokens, output_tokens) VALUES ($1, $2, '2026-12-01', 1, '旧问题', '旧回答', 'succeeded', 'deepseek-chat', 11, 7) RETURNING id", [session, user])).rows[0].id;
+      await database.query("INSERT INTO qa_citations (message_id, article_version_id, slug, title, url, quote) VALUES ($1, $2, 'legacy-article', '旧文章', '/articles/1', '旧原文')", [message, version]);
+      await database.query("INSERT INTO qa_daily_quotas (admin_id, quota_day, successful_count) VALUES ($1, '2026-12-01', 5)", [user]);
+      if (boundary !== "0018") await database.query("UPDATE ai_qa_settings SET enabled = true, daily_success_limit = 7, answer_max_chars = 900");
+      if (boundary === "0020") {
+        await database.query("UPDATE ai_qa_settings SET default_thinking_mode = 'enabled', diagnostic_logging_enabled = false");
+        await database.query("UPDATE qa_sessions SET thinking_mode = 'enabled'");
+        await database.query("UPDATE qa_messages SET thinking_mode = 'enabled'");
+      }
+      const tables = ["qa_sessions", "qa_messages", "qa_citations", "qa_daily_quotas"];
+      const before = await Promise.all(tables.map(async (table) => (await database.query<Record<string, unknown>>(`SELECT * FROM ${table}`)).rows));
+      await apply(database, names.filter((name) => name >= boundary));
+      for (let i = 0; i < tables.length; i += 1) {
+        const after = (await database.query<Record<string, unknown>>(`SELECT * FROM ${tables[i]}`)).rows;
+        expect(after).toEqual(before[i].map((row) => i < 2 ? { ...row, thinking_mode: row.thinking_mode ?? "disabled" } : row));
+      }
+      expect((await database.query("SELECT enabled, daily_success_limit, answer_max_chars, default_thinking_mode, diagnostic_logging_enabled FROM ai_qa_settings")).rows[0]).toEqual({ enabled: boundary !== "0018", daily_success_limit: boundary !== "0018" ? 7 : 5, answer_max_chars: boundary !== "0018" ? 900 : 800, default_thinking_mode: boundary === "0020" ? "enabled" : "disabled", diagnostic_logging_enabled: boundary !== "0020" });
+      await database.query("INSERT INTO qa_messages (session_id, admin_id, quota_day, submission_sequence, question, status) VALUES ($1, $2, '2026-12-01', 2, $3, 'processing')", [session, user, "🙂".repeat(10000)]);
+      await expect(database.query("INSERT INTO qa_messages (session_id, admin_id, quota_day, submission_sequence, question, status) VALUES ($1, $2, '2026-12-01', 3, $3, 'processing')", [session, user, "问".repeat(10001)])).rejects.toThrow();
+      await database.query("UPDATE qa_daily_quotas SET successful_count = 7");
+    } finally { await database.close(); }
+  });
+});

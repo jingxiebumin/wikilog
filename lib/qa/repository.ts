@@ -2,6 +2,7 @@ import "server-only";
 import type { PoolClient, QueryResultRow } from "pg";
 import { pool } from "@/lib/db";
 import type { QaCitation, QaMessage, QaRepository, QaSession, QaSource, QaThinkingMode } from "./service";
+import { QA_SETTINGS_LIMITS } from "./settings-limits";
 
 type Db = NonNullable<typeof pool>;
 type MessageRow = QueryResultRow & {
@@ -67,7 +68,7 @@ function sourceSearchQuery(onlyIds: boolean, maxCharacters: number) {
 async function findRelevantPublishedSources(query: string, limit: number, articleVersionIds?: string[], maxCharacters = 1600): Promise<QaSource[]> {
   const terms = searchTerms(query);
   if (terms.length === 0 || (articleVersionIds && articleVersionIds.length === 0)) return [];
-  const boundedLimit = Math.max(1, Math.min(Math.floor(limit), 5));
+  const boundedLimit = Math.max(1, Math.min(Math.floor(limit), 20));
   const result = articleVersionIds
     ? await database().query<QueryResultRow & QaSource>(sourceSearchQuery(true, maxCharacters), [terms, [...new Set(articleVersionIds)], boundedLimit])
     : await database().query<QueryResultRow & QaSource>(sourceSearchQuery(false, maxCharacters), [terms, boundedLimit]);
@@ -75,11 +76,13 @@ async function findRelevantPublishedSources(query: string, limit: number, articl
 }
 
 async function expireStaleQuestions(client: PoolClient, adminId: string): Promise<void> {
+  // Allow the maximum configured provider timeout plus the queue budget and a grace period.
+  const staleSeconds = QA_SETTINGS_LIMITS.requestTimeoutSeconds[1] + 65 + 15;
   await client.query(`
     UPDATE qa_messages SET status = 'timed_out', updated_at = now()
     WHERE admin_id = $1 AND status = 'processing'
-      AND updated_at < now() - interval '180 seconds' AND del_flag = false
-  `, [adminId]);
+      AND updated_at < now() - $2 * interval '1 second' AND del_flag = false
+  `, [adminId, staleSeconds]);
   await client.query(`
     UPDATE qa_messages SET status = 'timed_out', updated_at = now()
     WHERE admin_id = $1 AND status = 'queued'
@@ -271,7 +274,7 @@ export const qaRepository: QaRepository = {
     }
   },
 
-  async settleQuestion(input): Promise<boolean> {
+  async settleQuestion(input): Promise<boolean | "sources_changed"> {
     const client = await database().connect();
     try {
       await client.query("BEGIN");
@@ -285,6 +288,24 @@ export const qaRepository: QaRepository = {
       let status = input.status;
       let answer = input.answer ?? null;
       let successCounted = false;
+      let sourcesChanged = false;
+      if (status === "succeeded" && input.citations?.length) {
+        // Lock current source rows through commit. Publication/deletion cannot race final settlement.
+        const sources = await client.query<{ id: string; content_text: string }>(`
+          SELECT v.id, v.content_text FROM article_versions v
+          JOIN articles a ON a.id = v.article_id AND a.current_published_version_id = v.id
+          JOIN categories c ON c.id = a.category_id AND c.del_flag = false
+          WHERE v.id = ANY($1::uuid[]) AND v.status = 'published' AND v.del_flag = false
+            AND a.del_flag = false AND a.archived_at IS NULL AND a.deleted_at IS NULL
+          ORDER BY a.id FOR SHARE OF a, v, c
+        `, [[...new Set(input.citations.map(({ articleVersionId }) => articleVersionId))]]);
+        const byId = new Map(sources.rows.map((source) => [source.id, source.content_text]));
+        sourcesChanged = input.citations.some(({ articleVersionId, quote }) => !quote.trim() || !byId.get(articleVersionId)?.includes(quote));
+        if (sourcesChanged) {
+          status = "refused";
+          answer = "来源文章已发生变化，请重新提问。";
+        }
+      }
       if (status === "succeeded") {
         const quotaDay = input.quotaDay ?? row.quota_day;
         await client.query(`
@@ -323,7 +344,7 @@ export const qaRepository: QaRepository = {
       // Roll back message/citations/quota together if cancellation won before commit.
       input.signal?.throwIfAborted();
       await client.query("COMMIT");
-      return successCounted;
+      return sourcesChanged ? "sources_changed" : successCounted;
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { deepSeekProvider, DeepSeekProviderError } from "./deepseek";
+import { deepSeekProvider } from "./deepseek";
 
 const input = { diagnosticsEnabled: true, modelId: "deepseek-chat", question: "事务有什么特性？", wikiPages: [{ slug: "db", title: "数据库", body: "事务组织操作。" }], sources: [{ articleVersionId: "version-id", slug: "db", title: "数据库", url: "/articles/db", contentText: "事务具备原子性。" }] };
 const answer = { answer: "事务具备原子性。", refused: false, evidence_supported: true, citations: [{ sourceId: "version-id", quote: "事务具备原子性。" }] };
@@ -18,20 +18,27 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
-describe("DeepSeek provider completion over SSE", () => {
-  it.each([undefined, "disabled", "enabled"] as const)("explicitly sets thinking=%s and returns parsed answer and safe metadata", async (thinkingMode) => {
+async function collect(input: Parameters<typeof deepSeekProvider.stream>[0]) {
+  const chunks = [];
+  for await (const chunk of deepSeekProvider.stream(input)) chunks.push(chunk);
+  return chunks;
+}
+
+describe("DeepSeek provider SSE protocol", () => {
+  it.each([undefined, "disabled", "enabled"] as const)("explicitly sets thinking=%s and streams content, usage and safe reasoning metadata", async (thinkingMode) => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(response(JSON.stringify(answer), "stop", "private reasoning"));
     vi.stubGlobal("fetch", fetchMock);
-    const result = await deepSeekProvider.complete({ ...input, thinkingMode });
+    const result = await collect({ ...input, thinkingMode });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith("https://api.deepseek.com/chat/completions", expect.objectContaining({
       headers: expect.objectContaining({ authorization: "Bearer server-secret" }), signal: expect.any(AbortSignal),
     }));
-    expect(result).toEqual({
-      answer: answer.answer, refused: false, evidenceSupported: true, citations: answer.citations,
-      inputTokens: 31, outputTokens: 9, finishReason: "stop", hasContent: true, hasReasoningContent: true,
-    });
+    expect(result).toEqual([
+      { content: JSON.stringify(answer), hasReasoningContent: true, done: false },
+      { finishReason: "stop", done: false },
+      { usage: { prompt_tokens: 31, completion_tokens: 9 }, done: false },
+    ]);
     expect(JSON.stringify(result)).not.toMatch(/server-secret|private reasoning/u);
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(body).toMatchObject({ stream: true, stream_options: { include_usage: true }, response_format: { type: "json_object" }, thinking: { type: thinkingMode ?? "disabled" } });
@@ -39,26 +46,21 @@ describe("DeepSeek provider completion over SSE", () => {
     expect(body.messages[1].content).toContain("事务具备原子性");
   });
 
-  it.each([
-    ["empty-content", "", "stop"],
-    ["finish-reason-length", JSON.stringify(answer), "length"],
-    ["invalid-model-json", '{"answer":', "stop"],
-    ["invalid-model-answer", '{"answer":"回答"}', "stop"],
-  ])("reports the internal %s error without logging answer or reasoning text", async (code, content, finishReason) => {
-    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(response(content, finishReason, "private reasoning")));
-    const logger = vi.spyOn(console, "error").mockImplementation(() => {});
-    const error = await deepSeekProvider.complete(input).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(DeepSeekProviderError);
-    expect(error).toMatchObject({ code, kind: code });
-    expect(JSON.stringify(logger.mock.calls)).not.toMatch(/private reasoning|server-secret|事务具备原子性|事务有什么特性/u);
-  });
-
   it("sanitizes network failures and does not retry", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(Object.assign(new Error("server-secret private answer Cookie=private"), { code: "private code" }));
     vi.stubGlobal("fetch", fetchMock);
     const logger = vi.spyOn(console, "error").mockImplementation(() => {});
-    await expect(deepSeekProvider.complete(input)).rejects.toMatchObject({ code: "network" });
+    await expect(collect(input)).rejects.toMatchObject({ code: "network" });
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(logger).toHaveBeenCalledWith("[admin-qa] DeepSeek provider request failed", { kind: "network" });
+  });
+
+  it.each([["empty-content", " ", "stop"], ["incomplete-response", JSON.stringify(answer), "server-secret"], ["finish-reason-length", JSON.stringify(answer), "length"]])("rejects %s with safe metadata and no retries", async (code, content, finishReason) => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(response(content, finishReason, "private reasoning"));
+    vi.stubGlobal("fetch", fetchMock);
+    const logger = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(collect(input)).rejects.toMatchObject({ code });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(JSON.stringify(logger.mock.calls)).not.toMatch(/server-secret|private reasoning|事务具备原子性|事务有什么特性/);
   });
 });

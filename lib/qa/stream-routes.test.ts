@@ -16,14 +16,13 @@ vi.mock("@/lib/auth/service", async () => {
 });
 
 vi.mock("@/lib/qa", () => ({
-  askAdminQaQuestion: vi.fn(),
   askAdminQaQuestionStream: state.askStream,
   listAdminQaSessions: vi.fn(async () => []),
 }));
 
 describe("admin Q&A streaming routes", () => {
   beforeEach(() => { state.role = "admin"; state.askStream.mockReset(); });
-  it("returns the backend SSE protocol for an event-stream request", async () => {
+  it.each(["text/event-stream", "application/json", undefined])("always generates SSE, including former JSON clients (Accept=%s)", async (accept) => {
     state.askStream.mockReturnValue((async function* () {
       yield { type: "start", messageId: "message", sessionId: "session" };
       yield { type: "delta", content: "增量" };
@@ -32,7 +31,7 @@ describe("admin Q&A streaming routes", () => {
     const route = await import("@/app/api/admin/qa/sessions/route");
     const response = await route.POST(new Request("http://localhost/api/admin/qa/sessions", {
       method: "POST",
-      headers: { accept: "text/event-stream", "content-type": "application/json" },
+      headers: { ...(accept ? { accept } : {}), "content-type": "application/json" },
       body: JSON.stringify({ question: "问题" }),
     }));
 
@@ -40,6 +39,13 @@ describe("admin Q&A streaming routes", () => {
     expect(response.headers.get("content-type")).toContain("text/event-stream");
     expect(await response.text()).toContain("event: done");
     expect(state.askStream).toHaveBeenCalledWith(expect.objectContaining({ role: "admin" }), expect.objectContaining({ question: "问题" }), expect.any(AbortSignal));
+  });
+
+  it.each([null, [], { question: ["问题"] }, { question: {} }, { question: "问题", thinkingMode: ["enabled"] }, { question: "问题", modelId: 1 }, { question: "问题", diagnosticsEnabled: true }])("rejects malformed wire types before starting a stream: %j", async (body) => {
+    const route = await import("@/app/api/admin/qa/sessions/route");
+    const response = await route.POST(new Request("http://localhost/api/admin/qa/sessions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    expect(response.status).toBe(400);
+    expect(state.askStream).not.toHaveBeenCalled();
   });
 
   it.each([undefined, "reader"] as const)("denies role=%s before starting SSE", async (role) => {

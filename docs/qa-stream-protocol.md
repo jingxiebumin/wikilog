@@ -1,9 +1,9 @@
 # 管理员问答服务端 SSE 协议
 
 `POST /api/admin/qa/sessions` 和 `POST /api/admin/qa/sessions/:id/messages`
-在请求头包含 `Accept: text/event-stream` 时返回 SSE；现有 `Accept: application/json`
-调用继续使用同步 JSON 响应，便于分阶段接入当前管理页面；该兼容路径的上游同样使用 SSE，
-先聚合完整响应，再返回 JSON。
+统一返回 SSE，不再按 `Accept` 选择完整 JSON 回答；不发送 Accept 或仍发送
+`Accept: application/json` 的生成请求也会得到 SSE。会话列表、详情、删除、模式和系统
+设置接口继续使用 JSON。
 请求体仍为 `question`、可选 `modelId` 和 `thinkingMode`。
 权限、部署安全门槛、输入和会话所有权校验在开始响应前执行。
 
@@ -39,8 +39,12 @@ HTTP 200 不代表回答成功。连接已经断开时无法保证 `cancelled` �
 上游使用 DeepSeek Chat Completions 的 `stream: true`、
 `stream_options: {include_usage: true}`、明确的 `thinking.type` 和
 `response_format: {type: json_object}`，不发送 `max_tokens`。
+传输解析器将上游 `reasoning_content` 立即收敛为 `hasReasoningContent` 存在标志，
+service 只产生思考状态，不传递或保存完整推理。
 只有收到 `[DONE]`、最终 `finish_reason=stop`、有效 usage 和完整合法的回答 JSON，
 再完成检索来源及逐字引用校验，才允许保存成功结果并原子递增每日成功次数。
+最终结算事务还会锁定并复核引用文章的当前发布版本与原文；生成期间来源下架、
+删除或切换版本时保存拒答，不保存引用，也不消耗成功配额。
 最终 `length`、缺失结束标记、无效 JSON/字段、超时、取消和供应商失败均不按成功计次。
 没有相关证据或引用无效则保存拒答，不计成功次数。
 
@@ -62,3 +66,8 @@ SSE 路由错误直接读取同一数据库配置。保存后后续请求生效�
 政策核验标志、数据库可读状态和固定的安全关闭原因，不返回凭据或部署原文。
 所有设置读取、保存和重置均要求 active admin，保存时重新校验字段、类型、范围和模型
 allowlist。`answer_max_chars` 只保留作历史数据库兼容，不读取、不编辑、不参与业务限制。
+
+升级时保留 0018/0019 迁移及所有历史字段，新增 0020 将 `qa_messages.question` 的
+数据库防御上限从 2,000 放宽为设置允许的 10,000；当前业务上限仍按每次读取的设置校验，
+默认 2,000。处理中崩溃消息的回收等待 380 秒（最大配置请求 300 秒 + 排队 65 秒 +
+余量 15 秒），避免误回收仍在允许处理窗口内的请求；正常供应商请求仍默认 60 秒超时。

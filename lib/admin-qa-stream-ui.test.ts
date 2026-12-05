@@ -32,6 +32,15 @@ async function start(send: ReturnType<typeof transport>["send"]) {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("管理员问答 SSE 页面", () => {
+  it("selects and submits the saved default model even when it is not first in the allowlist", async () => {
+    const { fetchMock, send } = transport();
+    render(createElement(AdminQa, { ...props, models: ["deepseek-chat", "deepseek-reasoner"], defaultModelId: "deepseek-reasoner", canSelectModel: true }));
+    expect((screen.getByRole("combobox", { name: "模型" }) as HTMLSelectElement).value).toBe("deepseek-reasoner");
+    submit();
+    await start(send);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({ modelId: "deepseek-reasoner", thinkingMode: "disabled" });
+    await send(done);
+  });
   it("keeps incomplete streamed Markdown as text and only renders controlled Markdown after done", async () => {
     const { send } = transport();
     const { container } = render(createElement(AdminQa, props));

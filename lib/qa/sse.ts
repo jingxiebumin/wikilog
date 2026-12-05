@@ -8,7 +8,7 @@ export type DeepSeekUsage = {
 
 export type DeepSeekSseChunk = {
   content?: string;
-  reasoningContent?: string;
+  hasReasoningContent?: boolean;
   finishReason?: string | null;
   usage?: DeepSeekUsage;
 };
@@ -74,7 +74,7 @@ function parseData(data: string): DeepSeekSseEvent | undefined {
   return {
     done: false,
     ...(typeof choice?.delta?.content === "string" ? { content: choice.delta.content } : {}),
-    ...(typeof choice?.delta?.reasoning_content === "string" ? { reasoningContent: choice.delta.reasoning_content } : {}),
+    ...(typeof choice?.delta?.reasoning_content === "string" && choice.delta.reasoning_content.length > 0 ? { hasReasoningContent: true } : {}),
     ...(typeof choice?.finish_reason === "string" || choice?.finish_reason === null
       ? { finishReason: choice.finish_reason as string | null }
       : {}),

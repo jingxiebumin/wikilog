@@ -30,6 +30,7 @@ async function requestJson<T>(url: string, method = "GET", body?: Record<string,
 export function AdminQa({
   enabled,
   questionMaxChars = 2000,
+  defaultModelId,
   defaultThinkingMode = "disabled",
   models,
   canSelectModel,
@@ -38,6 +39,7 @@ export function AdminQa({
 }: {
   enabled: boolean;
   questionMaxChars?: number;
+  defaultModelId?: string;
   defaultThinkingMode?: QaThinkingMode;
   models: string[];
   canSelectModel: boolean;
@@ -49,7 +51,7 @@ export function AdminQa({
   const [selectedId, setSelectedId] = useState(initialSessions[0]?.id ?? "");
   const [messages, setMessages] = useState<UiMessage[]>(initialMessages);
   const [question, setQuestion] = useState(params.get("question") ?? "");
-  const [modelId, setModelId] = useState(models[0] ?? "");
+  const [modelId, setModelId] = useState(defaultModelId && models.includes(defaultModelId) ? defaultModelId : models[0] ?? "");
   const [busy, setBusy] = useState(false);
   const [thinkingMode, setThinkingMode] = useState<QaThinkingMode>(initialSessions[0]?.thinkingMode ?? defaultThinkingMode);
   const [generating, setGenerating] = useState(false);

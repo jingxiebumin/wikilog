@@ -16,7 +16,7 @@ function fixture(stream: NonNullable<QaProvider["stream"]>) {
     waitForTurn: vi.fn(async () => true), searchPublishedSources: vi.fn(async () => [source]), findPublishedSources: vi.fn(async () => []),
     settleQuestion: vi.fn(async () => true),
   };
-  const service = createQaService({ repository, provider: { complete: vi.fn(), stream }, wikiSearch: vi.fn(async () => []), enabled: true });
+  const service = createQaService({ repository, provider: { stream }, wikiSearch: vi.fn(async () => []), enabled: true });
   return { repository, service };
 }
 async function collect(stream: AsyncIterable<QaStreamEvent>) {
@@ -44,6 +44,7 @@ describe("streaming Q&A finalization", () => {
 
   it.each([
     ["invalid-model-json", "{"],
+    ["empty-content", ""],
     ["invalid-model-answer", JSON.stringify({ ...answer, refused: undefined })],
     ["invalid-model-answer", JSON.stringify({ ...answer, citations: [null] })],
   ])("does not count %s", async (code, content) => {
@@ -52,6 +53,28 @@ describe("streaming Q&A finalization", () => {
     expect(events.at(-1)).toMatchObject({ type: "error", code });
     expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
     expect(events.some(({ type }) => type === "done")).toBe(false);
+  });
+
+  it.each([undefined, { prompt_tokens: 1 }, { prompt_tokens: -1, completion_tokens: 2 }, { prompt_tokens: 1, completion_tokens: 0.5 }])("does not count an otherwise valid stream with invalid usage: %j", async (usage) => {
+    const { service, repository } = fixture(async function* () {
+      yield { content: JSON.stringify(answer), finishReason: "stop", usage };
+    });
+    expect((await collect(service.askStream(admin, { question: "问题" }))).at(-1)).toMatchObject({ type: "error", code: "incomplete-response" });
+    expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
+  });
+
+  it.each(["length", null, "content_filter"])("does not count finish_reason=%s", async (finishReason) => {
+    const { service, repository } = fixture(async function* () {
+      yield { content: JSON.stringify(answer), finishReason, usage: { prompt_tokens: 1, completion_tokens: 1 } };
+    });
+    expect((await collect(service.askStream(admin, { question: "问题" }))).at(-1)).toMatchObject({ type: "error", code: finishReason === "length" ? "finish-reason-length" : "incomplete-response" });
+    expect(repository.settleQuestion).not.toHaveBeenCalledWith(expect.objectContaining({ status: "succeeded" }));
+  });
+
+  it("sends a refusal without citations if the repository finds a changed source at commit", async () => {
+    const { service, repository } = fixture(() => result(JSON.stringify(answer)));
+    vi.mocked(repository.settleQuestion).mockResolvedValue("sources_changed");
+    expect((await collect(service.askStream(admin, { question: "问题" }))).at(-1)).toMatchObject({ type: "done", status: "refused", answer: "来源文章已发生变化，请重新提问。", citations: [] });
   });
 
   it.each([

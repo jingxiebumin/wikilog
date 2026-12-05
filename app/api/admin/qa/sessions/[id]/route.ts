@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/auth/service";
 import { adminQaErrorResponse } from "@/lib/qa/route-utils";
-import { readBody } from "@/lib/auth/route-utils";
+import { readQaThinkingModeInput } from "@/lib/qa/question-input";
 import { deleteAdminQaSession, getAdminQaSession, updateAdminQaThinkingMode } from "@/lib/qa";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -30,8 +30,8 @@ export async function DELETE(_request: Request, context: RouteContext) {
 export async function PATCH(request: Request, context: RouteContext) {
   try {
     const session = await requireSession({ admin: true });
-    const [{ id }, body] = await Promise.all([context.params, readBody(request)]);
-    return NextResponse.json(await updateAdminQaThinkingMode(session, id, body.thinkingMode));
+    const [{ id }, thinkingMode] = await Promise.all([context.params, readQaThinkingModeInput(request)]);
+    return NextResponse.json(await updateAdminQaThinkingMode(session, id, thinkingMode));
   } catch (error) {
     return adminQaErrorResponse(error, "sessions.update-thinking-mode");
   }

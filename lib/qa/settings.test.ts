@@ -138,7 +138,7 @@ describe("AI Q&A settings", () => {
       expect(save.status).toBe(200);
       logger.mockClear();
       vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(new Response("server-secret Cookie=private private-answer private-reasoning", { status: 429 })));
-      await expect(deepSeekProvider.complete({ modelId: "deepseek-chat", question: "private-question", wikiPages: [], sources: [] })).rejects.toMatchObject({ code: "http" });
+      await expect(deepSeekProvider.stream({ modelId: "deepseek-chat", question: "private-question", wikiPages: [], sources: [] })[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: "http" });
       expect(logger).toHaveBeenCalledTimes(enabled ? 1 : 0);
       if (enabled) expect(logger).toHaveBeenCalledWith(expect.any(String), { kind: "http", status: 429 });
       const failure = Object.assign(new Error("server-secret Cookie=private private-question private-article private-answer private-reasoning"), { code: "08006" });
@@ -178,6 +178,7 @@ describe("AI Q&A settings", () => {
       method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ thinkingMode }),
     }), context);
     expect((await patch("invalid")).status).toBe(400);
+    expect((await route.PATCH(new Request(`http://localhost/api/admin/qa/sessions/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ thinkingMode: ["enabled"] }) }), context)).status).toBe(400);
     expect((await patch("enabled")).status).toBe(200);
     const read = await route.GET(new Request(`http://localhost/api/admin/qa/sessions/${id}`), context);
     expect(await read.json()).toMatchObject({ session: { thinkingMode: "enabled", messages: [] } });

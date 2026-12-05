@@ -53,17 +53,19 @@
 
 ### AI 功能
 
-- 系统 AI 功能当前全部保持关闭，包括管理员问答和 Wiki AI 生成；当前手工文章、Wiki 维护不得触发模型调用。
-- AI 生成未来是否提供设置开关、如何由管理员启用、启用后是否只生成待审核草稿，均为待讨论事项。启用路径确认前不得实现可触发供应商调用的入口。
-- 未来若重新讨论管理员问答或模型调用，仍需确认功能启用决策并通过 DeepSeek API 专属数据处理政策核验；既有问答细节不代表当前已启用。
+- Wiki AI 生成保持关闭；管理员问答由部署开关、数据库开关和数据政策等安全门槛控制，手工文章和 Wiki 维护不得触发模型调用。
+- Wiki AI 生成的启用路径不在当前范围，不实现可触发 Wiki 模型调用的入口。
+- 管理员问答按 ADR-0003、SPEC 和 Issue 07 使用 SSE；数据政策核验标志不代表真实调用或生产环境已经验收。
 
 管理员问答基础实现已经存在，但当前默认关闭。问答页面只接受问题输入，不提供手动选择 Wiki；服务端自动检索已发布且有有效文章来源的 Wiki，命中时用 Wiki 做主题定位并读取其关联的当前已发布文章片段，文章原文是事实依据；未命中时直接检索少量当前已发布文章片段。没有 Wiki 的文章仍可参与问答，Wiki 不是每篇文章的必需包装。不得把全部文章或全部 Wiki 发送给模型，证据不足时拒答；引用必须指向具体当前已发布文章版本，模型不能生成任意 URL。
 
-仅 active admin 可使用问答，匿名和 reader 均拒绝。问题最多 2,000 字符，回答目标约 800 个中文字，每日成功回答默认 5 次并按 `Asia/Shanghai` 计日，拒答/证据不足/供应商错误/超时不计次，60 秒超时且不自动重试，记录模型和输入/输出 token。首版只接入 DeepSeek，使用 PostgreSQL 搜索，不引入向量数据库，`llm_wiki` 不作为运行依赖。负责人接受在当前 DeepSeek 官方数据政策核验完成后发送问题、相关 Wiki 和已发布文章片段；正式启用前必须留存政策核验依据。
+仅 active admin 可使用问答，匿名和 reader 均拒绝。问题最多 2,000 字符，回答不设固定业务字符上限、不主动发送 `max_tokens`，每日成功回答默认 5 次并按 `Asia/Shanghai` 计日，拒答/证据不足/供应商错误/超时不计次，60 秒超时且不自动重试，记录模型和输入/输出 token。首版只接入 DeepSeek，使用 PostgreSQL 搜索，不引入向量数据库，`llm_wiki` 不作为运行依赖。负责人接受在当前 DeepSeek 官方数据政策核验完成后发送问题、相关 Wiki 和已发布文章片段；正式启用前必须留存政策核验依据。
 
-管理员通过“管理员设置 -> 系统设置 -> AI 问答设置”调整业务参数，无需修改代码：启用开关；每日成功回答次数上限（默认 5）；问题最大字符数（默认 2,000）；回答最大字符数（默认约 800）；超时（默认 60 秒）；Wiki 最大检索页数（默认 3）；文章兜底最大来源数（默认 5）；每个 Wiki 页面最大送模字符数（默认 4,000）；每篇文章片段最大送模字符数（默认 1,600）；当前默认模型。配置保存在服务端数据库并由服务端校验安全默认值和合理上下限；API Key 仍只存服务器环境变量或部署密钥，模型只能从服务端 allowlist 选择。页面显示 API Key 是否配置、allowlist 是否有效、政策是否核验和数据库是否可用；条件不满足时显示关闭原因且不调用 DeepSeek。
+管理员通过“管理员设置 -> 系统设置”最前面的“基本设置”Tab 管理默认思考模式（默认关闭）、AI 诊断日志（默认开启）和安全运行状态；通过“AI 问答设置”Tab调整业务参数，无需修改代码：启用开关；每日成功回答次数上限（默认 5）；问题最大字符数（默认 2,000）；超时（默认 60 秒）；Wiki 最大检索页数（默认 3）；文章兜底最大来源数（默认 5）；每个 Wiki 页面最大送模字符数（默认 4,000）；每篇文章片段最大送模字符数（默认 1,600）；当前默认模型。配置保存在服务端数据库并由服务端校验安全默认值和合理上下限；API Key 仍只存服务器环境变量或部署密钥，模型只能从服务端 allowlist 选择。页面显示 API Key 是否配置、allowlist 是否有效、政策是否核验和数据库是否可用；条件不满足时显示关闭原因且不调用 DeepSeek。
 
-建议新增服务端数据库单例实体 `ai_qa_settings`，字段为 `enabled`、`daily_success_limit`、`question_max_chars`、`answer_max_chars`、`request_timeout_seconds`、`wiki_max_pages`、`article_fallback_max_sources`、`wiki_page_max_chars`、`article_excerpt_max_chars`、`default_model_id`、`updated_at` 和 `updated_by`。服务端校验类型、默认值、合理上下限、模型 allowlist 和 active admin 权限；不保存 API Key，也不接受页面输入 API Key 或任意模型名。配置修改后无需重新发布代码。
+使用服务端数据库单例实体 `ai_qa_settings`，字段为 `enabled`、`daily_success_limit`、`question_max_chars`、`request_timeout_seconds`、`wiki_max_pages`、`article_fallback_max_sources`、`wiki_page_max_chars`、`article_excerpt_max_chars`、`default_model_id`、`default_thinking_mode`、`diagnostic_logging_enabled`、`updated_at` 和 `updated_by`。服务端校验类型、默认值、合理上下限、模型 allowlist 和 active admin 权限；不保存 API Key，也不接受页面输入 API Key 或任意模型名。配置修改后无需重新发布代码。
+
+问答生成接口统一返回 SSE，逐步显示安全的 answer 增量，最终完成 JSON 和引用校验后才保存成功结果。每次明确发送 `thinking.type`，会话和消息分别保存默认模式与实际模式；完整推理不进入页面、日志或数据库。历史 `answer_max_chars` 列仅作迁移兼容，不作为配置或业务限制。
 
 ### Wiki 页面、知识图谱与 AI
 

@@ -23,7 +23,7 @@ describe("DeepSeek SSE parser", () => {
     })();
 
     await expect(collect(input)).resolves.toEqual([
-      { done: false, reasoningContent: "思考" },
+      { done: false, hasReasoningContent: true },
       { done: false, content: "{\"answer\":" },
       { done: false, content: "\"回答\"}", finishReason: "stop" },
       { done: false, usage: { prompt_tokens: 11, completion_tokens: 7 } },
@@ -67,5 +67,12 @@ describe("DeepSeek SSE parser", () => {
     for await (const event of parseDeepSeekSse(body)) events.push(event);
     expect(events).toEqual([{ done: true }]);
     expect(cancelled).toBe(true);
+  });
+
+  it("reduces full reasoning to a presence flag before leaving the transport parser", async () => {
+    const reasoning = "private-reasoning".repeat(1000);
+    const events = await collect((async function* () { yield `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: reasoning } }] })}\n\ndata: [DONE]\n\n`; })());
+    expect(events).toEqual([{ done: false, hasReasoningContent: true }, { done: true }]);
+    expect(JSON.stringify(events)).not.toContain("private-reasoning");
   });
 });

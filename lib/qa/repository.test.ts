@@ -30,6 +30,13 @@ vi.mock("@/lib/db", () => ({
 
 import { qaRepository } from "./repository";
 import { createQaService } from "./service";
+import type { QaStreamEvent } from "./sse";
+
+async function collect(events: AsyncIterable<QaStreamEvent>) {
+  const result = [];
+  for await (const event of events) result.push(event);
+  return result.at(-1);
+}
 
 describe("Q&A repository", () => {
   let database: PGlite;
@@ -173,7 +180,7 @@ describe("Q&A repository", () => {
       answer: "answer",
       citations: [
         { articleVersionId, slug: "article", title: "Article", url: "/articles/article", quote: "数据库事务保证状态变更的一致性。" },
-        { articleVersionId, slug: "article", title: "Article", url: "/articles/article", quote: "事务保证状态一致。" },
+        { articleVersionId, slug: "article", title: "Article", url: "/articles/article", quote: "状态变更的一致性。" },
       ],
     });
 
@@ -279,6 +286,36 @@ describe("Q&A repository", () => {
     await expect(qaRepository.findPublishedSources([articleVersionId], "事务", 5)).resolves.toMatchObject([
       { articleVersionId, contentText: "数据库事务保证状态变更的一致性。" },
     ]);
+  });
+
+  it("honors an article source limit above five while retaining the configured ceiling", async () => {
+    const template = (await database.query<{ article_id: string }>("SELECT article_id FROM article_versions WHERE id = $1", [articleVersionId])).rows[0];
+    const category = (await database.query<{ category_id: string }>("SELECT category_id FROM articles WHERE id = $1", [template.article_id])).rows[0].category_id;
+    for (let i = 0; i < 6; i += 1) {
+      const article = (await database.query<{ id: string }>("INSERT INTO articles (slug, category_id) VALUES ($1, $2) RETURNING id", [`source-${i}`, category])).rows[0].id;
+      const version = (await database.query<{ id: string }>("INSERT INTO article_versions (article_id, version_number, status, title, summary, content_text, cover, read_minutes, published_at) VALUES ($1, 1, 'published', '事务', '摘要', '事务保证一致性。', 'content', 1, now()) RETURNING id", [article])).rows[0].id;
+      await database.query("UPDATE articles SET current_published_version_id = $2 WHERE id = $1", [article, version]);
+    }
+    expect(await qaRepository.searchPublishedSources("事务", 6)).toHaveLength(6);
+    expect(await qaRepository.searchPublishedSources("事务", 2)).toHaveLength(2);
+  });
+
+  it.each(["archived", "version_changed", "text_changed"])("refuses a citation whose source changes before final settlement: %s", async (change) => {
+    const question = await qaRepository.beginQuestion({ adminId, question: "事务保证什么？", day: "2026-12-05" });
+    if (change === "archived") await database.query("UPDATE articles SET archived_at = now() WHERE current_published_version_id = $1", [articleVersionId]);
+    if (change === "version_changed") await database.query("UPDATE articles SET current_published_version_id = NULL WHERE current_published_version_id = $1", [articleVersionId]);
+    if (change === "text_changed") await database.query("UPDATE article_versions SET content_text = '已变更正文' WHERE id = $1", [articleVersionId]);
+    expect(await qaRepository.settleQuestion({ adminId, messageId: question.messageId, status: "succeeded", answer: "回答", inputTokens: 2, outputTokens: 1, citations: [{ articleVersionId, slug: "article", title: "Article", url: "/articles/1", quote: "数据库事务保证状态变更的一致性。" }] })).toBe("sources_changed");
+    expect((await database.query("SELECT status, answer FROM qa_messages WHERE id = $1", [question.messageId])).rows[0]).toEqual({ status: "refused", answer: "来源文章已发生变化，请重新提问。" });
+    expect((await database.query("SELECT * FROM qa_citations")).rows).toEqual([]);
+    expect((await database.query("SELECT * FROM qa_daily_quotas")).rows).toEqual([]);
+  });
+
+  it("enforces a configured successful quota above five atomically", async () => {
+    const questions = await Promise.all(Array.from({ length: 9 }, (_, i) => qaRepository.beginQuestion({ adminId, question: `问题${i}`, day: "2026-12-05" })));
+    const results = await Promise.all(questions.map(({ messageId }) => qaRepository.settleQuestion({ adminId, messageId, status: "succeeded", answer: "回答", dailySuccessLimit: 7 })));
+    expect(results.filter((result) => result === true)).toHaveLength(7);
+    expect((await database.query("SELECT successful_count FROM qa_daily_quotas")).rows).toEqual([{ successful_count: 7 }]);
   });
 
   it("does not cap submitted calls by the number of in-flight requests", async () => {
@@ -394,12 +431,12 @@ describe("Q&A repository", () => {
     })).rejects.toThrow("Q&A session is not available.");
   });
 
-  it("reclaims crashed processing questions after 180 seconds without expiring a 125-second active request", async () => {
+  it("reclaims crashed processing questions after the maximum configured request plus queue budget, preserving a 365-second active request", async () => {
     const sessionId = await createSession();
     const crashed = await qaRepository.beginQuestion({ adminId, sessionId, question: "crashed", day: "2026-11-15" });
     const active = await qaRepository.beginQuestion({ adminId, sessionId, question: "still active", day: "2026-11-15" });
-    await database.query("UPDATE qa_messages SET updated_at = now() - interval '181 seconds' WHERE id = $1", [crashed.messageId]);
-    await database.query("UPDATE qa_messages SET updated_at = now() - interval '125 seconds' WHERE id = $1", [active.messageId]);
+    await database.query("UPDATE qa_messages SET updated_at = now() - interval '381 seconds' WHERE id = $1", [crashed.messageId]);
+    await database.query("UPDATE qa_messages SET updated_at = now() - interval '365 seconds' WHERE id = $1", [active.messageId]);
 
     const next = await qaRepository.beginQuestion({ adminId, sessionId, question: "next", day: "2026-11-15" });
     const rows = await database.query<{ id: string; status: string }>(`
@@ -424,19 +461,16 @@ describe("Q&A repository", () => {
       enabled: true,
       modelId: "test-model",
       provider: {
-        async complete({ question }) {
+        async *stream({ question }) {
           providerCalls.push(question);
           if (question.includes("request-1")) {
             throw new Error("provider unavailable");
           }
-          return {
-            answer: "数据库事务保证状态变更的一致性。",
-            refused: false,
-            evidenceSupported: true,
+          yield { content: JSON.stringify({
+            answer: "数据库事务保证状态变更的一致性。", refused: false, evidence_supported: true,
             citations: [{ sourceId: articleVersionId, quote: "数据库事务保证状态变更的一致性。" }],
-            inputTokens: 2,
-            outputTokens: 1,
-          };
+          }) };
+          yield { finishReason: "stop", usage: { prompt_tokens: 2, completion_tokens: 1 } };
         },
       },
     });
@@ -452,7 +486,7 @@ describe("Q&A repository", () => {
     };
 
     const results = await Promise.allSettled(Array.from({ length: 8 }, (_, index) =>
-      service.ask(session, { sessionId, question: `事务保证什么 request-${index + 1}` }),
+      collect(service.askStream(session, { sessionId, question: `事务保证什么 request-${index + 1}` })),
     ));
 
     const quota = await database.query<{ successful_count: number }>("SELECT successful_count FROM qa_daily_quotas WHERE admin_id = $1", [adminId]);
@@ -460,8 +494,8 @@ describe("Q&A repository", () => {
     const calledSequence = providerCalls.map((question) => Number(question.match(/request-(\d+)/)?.[1]));
     expect(calledSequence).toEqual([...calledSequence].sort((left, right) => left - right));
     expect(quota.rows[0]).toEqual({ successful_count: 5 });
-    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(7);
-    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(8);
+    expect(results.filter((result) => result.status === "fulfilled" && result.value?.type === "error")).toHaveLength(1);
     expect(quota.rows[0].successful_count).toBe(5);
     const messages = await database.query<{ submission_sequence: number; status: string }>(`
       SELECT submission_sequence, status FROM qa_messages WHERE session_id = $1 ORDER BY submission_sequence
@@ -484,17 +518,14 @@ describe("Q&A repository", () => {
       enabled: true,
       modelId: "test-model",
       provider: {
-        async complete() {
+        async *stream() {
           markStarted();
           await providerFinished;
-          return {
-            answer: "数据库事务保证状态变更的一致性。",
-            refused: false,
-            evidenceSupported: true,
+          yield { content: JSON.stringify({
+            answer: "数据库事务保证状态变更的一致性。", refused: false, evidence_supported: true,
             citations: [{ sourceId: articleVersionId, quote: "数据库事务保证状态变更的一致性。" }],
-            inputTokens: 2,
-            outputTokens: 1,
-          };
+          }) };
+          yield { finishReason: "stop", usage: { prompt_tokens: 2, completion_tokens: 1 } };
         },
       },
     });
@@ -503,7 +534,7 @@ describe("Q&A repository", () => {
       status: "active" as const, passwordResetRequired: false, sessionId: "session", expiresAt: new Date(),
     };
 
-    const pending = service.ask(admin, { sessionId, question: "事务保证什么？" });
+    const pending = collect(service.askStream(admin, { sessionId, question: "事务保证什么？" }));
     await providerStarted;
     const otherSession = await createSession();
     const otherRequest = await qaRepository.beginQuestion({ adminId, sessionId: otherSession, question: "another request", day: "2026-11-15" });

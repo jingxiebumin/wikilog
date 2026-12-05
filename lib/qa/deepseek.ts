@@ -1,9 +1,8 @@
 import "server-only";
-import type { QaProvider, QaProviderResult } from "./service";
+import type { QaProvider } from "./service";
 import { readQaConfig } from "./config";
 import { logQaProviderDiagnostic as logProviderFailure, resolveQaDiagnosticsEnabled } from "./diagnostics";
-import { parseDeepSeekSse, DeepSeekSseParserError, type DeepSeekSseChunk, type DeepSeekUsage } from "./sse";
-import { parseQaModelAnswer, QaStreamError } from "./model-answer";
+import { parseDeepSeekSse, DeepSeekSseParserError, type DeepSeekSseChunk } from "./sse";
 
 export type DeepSeekProviderErrorKind =
   | "configuration"
@@ -13,9 +12,7 @@ export type DeepSeekProviderErrorKind =
   | "invalid-response-json"
   | "finish-reason-length"
   | "empty-content"
-  | "incomplete-response"
-  | "invalid-model-json"
-  | "invalid-model-answer";
+  | "incomplete-response";
 
 export class DeepSeekProviderError extends Error {
   constructor(public readonly kind: DeepSeekProviderErrorKind, message: string) {
@@ -26,40 +23,6 @@ export class DeepSeekProviderError extends Error {
 }
 
 export const deepSeekProvider: QaProvider = {
-  // Legacy JSON API consumers still use the same upstream streaming transport.
-  async complete(input): Promise<QaProviderResult> {
-    const diagnosticsEnabled = await resolveQaDiagnosticsEnabled(input.diagnosticsEnabled);
-    let content = "";
-    let finishReason: string | null = null;
-    let hasReasoningContent = false;
-    let usage: DeepSeekUsage = {};
-    for await (const chunk of deepSeekProvider.stream!({ ...input, diagnosticsEnabled })) {
-      if (chunk.content) content += chunk.content;
-      if (chunk.reasoningContent) hasReasoningContent = true;
-      if (chunk.finishReason != null) finishReason = chunk.finishReason;
-      if (chunk.usage) usage = { ...usage, ...chunk.usage };
-    }
-    try {
-      if (finishReason !== "stop") throw new DeepSeekProviderError("incomplete-response", "问答服务返回的数据不完整。");
-      if (!content.trim()) throw new DeepSeekProviderError("empty-content", "问答服务未返回回答内容。");
-      if (!Number.isSafeInteger(usage.prompt_tokens) || usage.prompt_tokens! < 0
-        || !Number.isSafeInteger(usage.completion_tokens) || usage.completion_tokens! < 0) {
-        throw new DeepSeekProviderError("incomplete-response", "问答服务返回的数据不完整。");
-      }
-      const parsed = parseQaModelAnswer(content);
-      return {
-        answer: parsed.answer, refused: parsed.refused, evidenceSupported: parsed.evidence_supported,
-        citations: parsed.citations, inputTokens: usage.prompt_tokens!, outputTokens: usage.completion_tokens!,
-        finishReason, hasContent: true, hasReasoningContent,
-      };
-    } catch (error) {
-      logProviderFailure({ kind: error instanceof QaStreamError ? error.code : error instanceof DeepSeekProviderError ? error.kind : "incomplete-response",
-        hasContent: Boolean(content), hasReasoningContent }, diagnosticsEnabled);
-      if (error instanceof QaStreamError) throw new DeepSeekProviderError(error.code as DeepSeekProviderErrorKind, "问答服务返回的回答 JSON 无法识别。");
-      throw error;
-    }
-  },
-
   async *stream(input): AsyncGenerator<DeepSeekSseChunk> {
     const config = readQaConfig();
     const diagnosticsEnabled = await resolveQaDiagnosticsEnabled(input.diagnosticsEnabled);
@@ -131,10 +94,12 @@ export const deepSeekProvider: QaProvider = {
     try {
       for await (const event of parseDeepSeekSse(readResponse())) {
         if (event.finishReason != null) finishReason = event.finishReason;
-        hasContent ||= Boolean(event.content);
-        hasReasoningContent ||= Boolean(event.reasoningContent);
+        hasContent ||= Boolean(event.content?.trim());
+        hasReasoningContent ||= Boolean(event.hasReasoningContent);
         if (event.done) {
           if (finishReason === "length") throw new DeepSeekProviderError("finish-reason-length", "问答服务输出因长度限制而不完整。");
+          if (finishReason !== "stop") throw new DeepSeekProviderError("incomplete-response", "问答服务返回的数据不完整。");
+          if (!hasContent) throw new DeepSeekProviderError("empty-content", "问答服务未返回回答内容。");
           return;
         }
         yield event;
