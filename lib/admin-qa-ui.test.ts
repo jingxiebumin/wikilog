@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AdminQa } from "@/components/admin-qa";
@@ -25,7 +25,7 @@ const session = {
 };
 
 describe("管理员问答会话删除", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
   it("只有确认后才删除会话，取消会保留当前会话", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -63,6 +63,7 @@ describe("管理员问答会话删除", () => {
   it("独立工作台保留页面标题，管理员入口在新标签页打开", async () => {
     render(await AdminAiPage());
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("AI问答");
+    expect(screen.getByRole("link", { name: "返回管理员设置" }).getAttribute("href")).toBe("/admin/settings");
 
     render(createElement(AdminWorkspaceNav, { active: "/admin/ai" }));
     const entry = screen.getByRole("link", { name: "AI问答" });
@@ -70,6 +71,37 @@ describe("管理员问答会话删除", () => {
     expect(entry.getAttribute("target")).toBe("_blank");
     expect(entry.getAttribute("rel")).toBe("noopener noreferrer");
     expect(screen.getByRole("link", { name: "文章管理" }).getAttribute("target")).toBeNull();
+  });
+
+  it("从管理员入口打开时默认显示新会话，而不是第一个历史会话", () => {
+    render(createElement(AdminQa, {
+      enabled: true,
+      models: ["deepseek-chat"],
+      canSelectModel: false,
+      initialSessions: [session],
+      initialMessages: [{ id: "message-1", question: "历史问题", answer: "历史回答", status: "succeeded", modelId: "deepseek-chat", inputTokens: 1, outputTokens: 1, citations: [], createdAt: "2026-12-01" }],
+      startNewSession: true,
+    }));
+    expect(screen.getByRole("heading", { name: "新问答" })).toBeTruthy();
+    expect(screen.queryByText("历史问题")).toBeNull();
+    expect(screen.queryByRole("button", { name: "删除会话" })).toBeNull();
+  });
+
+  it("在新会话空状态展示品牌图标和引导文案", () => {
+    const { container } = render(createElement(AdminQa, {
+      enabled: true,
+      models: ["deepseek-chat"],
+      canSelectModel: false,
+      initialSessions: [],
+      initialMessages: [],
+      startNewSession: true,
+    }));
+    const messages = container.querySelector(".qa-messages");
+    expect(messages?.className).toContain("flex flex-col items-center justify-center px-6 text-center select-none");
+    expect(screen.getByText("有什么想从知识库里探索的？")).toBeTruthy();
+    expect(screen.getByText("支持针对站内已发布文章与 Wiki 词条进行检索问答，也可开启「深度思考」获取更严谨的推理分析。")).toBeTruthy();
+    expect(messages?.querySelector("img")).toBeTruthy();
+    expect(screen.queryByText("选择或新建一个会话")).toBeNull();
   });
 });
 

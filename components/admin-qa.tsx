@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useSearchParams } from "next/navigation";
+import Image from "next/image";
 import { Send, Trash2 } from "lucide-react";
 import type { QaMessage, QaSession, QaThinkingMode } from "@/lib/qa/service";
 import { FORM_SELECT_CLASS } from "@/components/ui/FormControls";
@@ -39,6 +40,7 @@ export function AdminQa({
   canSelectModel,
   initialSessions,
   initialMessages,
+  startNewSession = false,
 }: {
   enabled: boolean;
   questionMaxChars?: number;
@@ -48,12 +50,14 @@ export function AdminQa({
   canSelectModel: boolean;
   initialSessions: SessionSummary[];
   initialMessages: QaMessage[];
+  startNewSession?: boolean;
 }) {
   const params = useSearchParams();
   const initialQuestion = params.get("question") ?? "";
   const [sessions, setSessions] = useState(initialSessions);
-  const [selectedId, setSelectedId] = useState(initialQuestion ? "" : initialSessions[0]?.id ?? "");
-  const [messages, setMessages] = useState<UiMessage[]>(initialQuestion ? [] : initialMessages);
+  const shouldStartNew = startNewSession || Boolean(initialQuestion);
+  const [selectedId, setSelectedId] = useState(shouldStartNew ? "" : initialSessions[0]?.id ?? "");
+  const [messages, setMessages] = useState<UiMessage[]>(shouldStartNew ? [] : initialMessages);
   // The empty ID owns the unsent new-session draft, including article-prefilled questions.
   const [questionDrafts, setQuestionDrafts] = useState<Record<string, string>>({ "": initialQuestion });
   const question = questionDrafts[selectedId] ?? "";
@@ -62,7 +66,7 @@ export function AdminQa({
   }
   const [modelId, setModelId] = useState(defaultModelId && models.includes(defaultModelId) ? defaultModelId : models[0] ?? "");
   const [busy, setBusy] = useState(false);
-  const [thinkingMode, setThinkingMode] = useState<QaThinkingMode>(initialQuestion ? defaultThinkingMode : initialSessions[0]?.thinkingMode ?? defaultThinkingMode);
+  const [thinkingMode, setThinkingMode] = useState<QaThinkingMode>(shouldStartNew ? defaultThinkingMode : initialSessions[0]?.thinkingMode ?? defaultThinkingMode);
   const [generating, setGenerating] = useState(false);
   const [modeSaving, setModeSaving] = useState(false);
   const locked = useRef(false);
@@ -283,9 +287,15 @@ export function AdminQa({
           <h2 className="m-0 min-w-0 text-base font-semibold text-gray-900 truncate">{sessions.find((session) => session.id === selectedId)?.title ?? "新问答"}</h2>
           {selectedId ? <Button className="h-9 shrink-0 px-3.5 rounded-lg text-sm font-medium" disabled={busy} icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setPendingRemoval(sessions.find((session) => session.id === selectedId))} type="button" variant="danger">删除会话</Button> : null}
         </div>
-        <div className="qa-messages flex-1 min-h-0 overflow-y-auto thin-scrollbar px-2 py-2 pr-3 space-y-5" aria-live="polite" ref={messagesRef}>
+        <div className={`qa-messages flex-1 min-h-0 overflow-y-auto thin-scrollbar ${messages.length === 0 ? "flex flex-col items-center justify-center px-6 text-center select-none" : "px-2 py-2 pr-3 space-y-5"}`} aria-live="polite" ref={messagesRef}>
           {messages.map((message) => <QaMessageView key={message.id} message={message} />)}
-          {messages.length === 0 ? <p className="qa-empty text-xs text-zinc-400">选择或新建一个会话</p> : null}
+          {messages.length === 0 ? <div className="flex flex-col items-center">
+            <div className="w-12 h-12  flex items-center justify-center" aria-hidden="true">
+              <Image alt="" className="h-7 w-7 object-contain" height={28} src="/logo-light.png" width={28} />
+            </div>
+            <p className="m-0 mb-1.5 text-base font-semibold text-gray-900">有什么想从知识库里探索的？</p>
+            <p className="m-0 max-w-md text-xs text-zinc-500 leading-relaxed">支持针对站内已发布文章与 Wiki 词条进行检索问答，也可开启「深度思考」获取更严谨的推理分析。</p>
+          </div> : null}
         </div>
         <form className="qa-form shrink-0 pt-3.5 mt-2 border-t border-zinc-200/80" onSubmit={submit}>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
