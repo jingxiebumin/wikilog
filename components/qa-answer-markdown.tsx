@@ -47,10 +47,10 @@ function renderAnswer(source: string, citations: readonly AnswerCitation[]): Rea
       case "code": return <pre><code>{node.value}</code></pre>;
       case "break": return <br />;
       case "link": return allowedLinks.has(node.url)
-        ? <a href={node.url}>{children()}</a> : children();
+        ? <a href={node.url} rel="noopener noreferrer" target="_blank">{children()}</a> : children();
       case "linkReference": {
         const url = definitions.get(node.identifier.toUpperCase())?.url;
-        return url && allowedLinks.has(url) ? <a href={url}>{children()}</a> : children();
+        return url && allowedLinks.has(url) ? <a href={url} rel="noopener noreferrer" target="_blank">{children()}</a> : children();
       }
       // Never parse raw HTML, load images, interpret code fence metadata, or spread AST properties.
       case "image":

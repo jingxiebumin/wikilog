@@ -17,10 +17,6 @@ vi.mock("@/lib/qa", () => ({
   getAdminQaSession: async () => undefined,
   listAdminQaSessions: async () => [],
 }));
-vi.mock("@/components/admin/AdminLayout", () => ({
-  AdminLayout: ({ title, children }: { title: string; children: React.ReactNode }) => createElement("main", null, createElement("h1", null, title), children),
-}));
-
 const session = {
   id: "session-1",
   title: "文章问答",
@@ -64,12 +60,16 @@ describe("管理员问答会话删除", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "删除会话" })).toBeNull());
   });
 
-  it("在 AI 问答页面标题和管理员导航中显示 AI问答", async () => {
+  it("独立工作台保留页面标题，管理员入口在新标签页打开", async () => {
     render(await AdminAiPage());
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("AI问答");
 
     render(createElement(AdminWorkspaceNav, { active: "/admin/ai" }));
-    expect(screen.getByRole("link", { name: "AI问答" })).toBeTruthy();
+    const entry = screen.getByRole("link", { name: "AI问答" });
+    expect(entry.getAttribute("href")).toBe("/admin/ai");
+    expect(entry.getAttribute("target")).toBe("_blank");
+    expect(entry.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(screen.getByRole("link", { name: "文章管理" }).getAttribute("target")).toBeNull();
   });
 });
 

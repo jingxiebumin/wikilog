@@ -48,13 +48,19 @@ export function AdminQa({
   initialMessages: QaMessage[];
 }) {
   const params = useSearchParams();
+  const initialQuestion = params.get("question") ?? "";
   const [sessions, setSessions] = useState(initialSessions);
-  const [selectedId, setSelectedId] = useState(initialSessions[0]?.id ?? "");
-  const [messages, setMessages] = useState<UiMessage[]>(initialMessages);
-  const [question, setQuestion] = useState(params.get("question") ?? "");
+  const [selectedId, setSelectedId] = useState(initialQuestion ? "" : initialSessions[0]?.id ?? "");
+  const [messages, setMessages] = useState<UiMessage[]>(initialQuestion ? [] : initialMessages);
+  // The empty ID owns the unsent new-session draft, including article-prefilled questions.
+  const [questionDrafts, setQuestionDrafts] = useState<Record<string, string>>({ "": initialQuestion });
+  const question = questionDrafts[selectedId] ?? "";
+  function setQuestion(value: string) {
+    setQuestionDrafts((current) => ({ ...current, [selectedId]: value }));
+  }
   const [modelId, setModelId] = useState(defaultModelId && models.includes(defaultModelId) ? defaultModelId : models[0] ?? "");
   const [busy, setBusy] = useState(false);
-  const [thinkingMode, setThinkingMode] = useState<QaThinkingMode>(initialSessions[0]?.thinkingMode ?? defaultThinkingMode);
+  const [thinkingMode, setThinkingMode] = useState<QaThinkingMode>(initialQuestion ? defaultThinkingMode : initialSessions[0]?.thinkingMode ?? defaultThinkingMode);
   const [generating, setGenerating] = useState(false);
   const [modeSaving, setModeSaving] = useState(false);
   const locked = useRef(false);
@@ -67,6 +73,14 @@ export function AdminQa({
   }, []);
   const [pendingRemoval, setPendingRemoval] = useState<SessionSummary>();
   const messagesRef = useRef<HTMLDivElement>(null);
+  const questionRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const textarea = questionRef.current;
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    textarea.style.height = `${Math.min(120, Math.max(40, textarea.scrollHeight + textarea.offsetHeight - textarea.clientHeight))}px`;
+  }, [question, enabled]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -219,39 +233,41 @@ export function AdminQa({
     } finally { locked.current = false; setBusy(false); }
   }
 
-  if (!enabled) return <p className="qa-disabled p-5 rounded-xl bg-emerald-950/[0.03] border border-zinc-200/70 text-sm text-zinc-600" role="status">问答功能当前关闭。</p>;
+  if (!enabled) return <div className="flex-1 min-h-0 overflow-y-auto thin-scrollbar p-6"><p className="m-0 p-5 rounded-xl bg-emerald-950/[0.03] border border-zinc-200/70 text-sm text-zinc-600" role="status">问答功能当前关闭。</p></div>;
 
   return (
-    <div className="admin-qa min-w-0 min-h-0 flex-1 grid grid-cols-1 md:grid-cols-[minmax(190px,0.34fr)_minmax(0,1fr)] gap-6 overflow-hidden">
-      <aside className="qa-sessions flex flex-col h-full min-h-0 border-r border-zinc-200/80 pr-4" aria-label="问答会话">
-        <div className="qa-sessions-heading shrink-0 flex items-center justify-between gap-3">
-          <h2 className="min-w-0 break-words text-sm font-semibold text-zinc-800">会话</h2>
+    <div className="admin-qa flex-1 min-h-0 flex overflow-hidden">
+      <aside className="qa-sessions w-[260px] shrink-0 flex flex-col h-full min-h-0 border-r border-zinc-200/80 p-4 bg-white/35" aria-label="问答会话">
+        <div className="qa-sessions-heading shrink-0 flex items-center justify-between pb-3 border-b border-zinc-200/70">
+          <h2 className="m-0 text-sm font-semibold text-gray-900">会话</h2>
           <Button className="h-9 shrink-0 px-3 text-sm" disabled={busy} onClick={createSession} type="button" variant="primary">新建</Button>
         </div>
-        <div className="flex-1 min-h-0 overflow-y-auto thin-scrollbar space-y-1.5 mt-3">
+        <div className="flex-1 min-h-0 overflow-y-auto thin-scrollbar space-y-1.5 mt-3 pr-1">
           {sessions.map((session) => (
-            <button aria-current={selectedId === session.id ? "page" : undefined} className={`qa-session-item flex w-full min-h-0 items-center justify-between gap-2 text-left text-sm ${selectedId === session.id ? "!border-0 !shadow-none bg-emerald-900/12 text-[#1B4332] font-medium rounded-xl px-3 py-2.5 transition-colors" : "hover:bg-zinc-100/80 text-zinc-700 rounded-xl px-3 py-2.5 transition-colors"}`} key={session.id} disabled={busy} onClick={() => void selectSession(session.id)} type="button">
+            <button aria-current={selectedId === session.id ? "page" : undefined} className={`qa-session-item flex w-full min-h-0 items-center justify-between gap-2 border-0 text-left text-sm disabled:opacity-50 disabled:cursor-wait ${selectedId === session.id ? "bg-emerald-900/12 text-[#1B4332] font-medium rounded-xl px-3 py-2.5 cursor-pointer" : "bg-transparent text-zinc-700 hover:bg-zinc-100/80 rounded-xl px-3 py-2.5 transition-colors cursor-pointer"}`} key={session.id} disabled={busy} onClick={() => void selectSession(session.id)} type="button">
               <span className="min-w-0 truncate">{session.title}</span><time className="shrink-0 text-[11px] text-zinc-400">{new Date(session.updatedAt).toLocaleDateString("zh-CN")}</time>
             </button>
           ))}
           {sessions.length === 0 ? <p className="qa-empty px-3 py-2 text-xs text-zinc-400">暂无会话</p> : null}
         </div>
       </aside>
-      <section className="qa-conversation flex min-w-0 min-h-0 flex-col" aria-label="文章问答">
-        <div className="qa-conversation-heading shrink-0 pb-3 mb-3 border-b border-zinc-200/80 flex items-center justify-between gap-3">
-          <h2 className="min-w-0 break-words text-base font-semibold text-gray-900">{sessions.find((session) => session.id === selectedId)?.title ?? "新问答"}</h2>
+      <section className="qa-conversation flex-1 min-w-0 flex flex-col h-full min-h-0 p-5 md:p-6" aria-label="文章问答">
+        <div className="qa-conversation-heading shrink-0 pb-3.5 mb-3 border-b border-zinc-200/80 flex items-center justify-between gap-4">
+          <h2 className="m-0 min-w-0 text-base font-semibold text-gray-900 truncate">{sessions.find((session) => session.id === selectedId)?.title ?? "新问答"}</h2>
           {selectedId ? <Button className="h-9 shrink-0 px-3.5 rounded-lg text-sm font-medium" disabled={busy} icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setPendingRemoval(sessions.find((session) => session.id === selectedId))} type="button" variant="danger">删除会话</Button> : null}
         </div>
-        <div className="qa-messages flex-1 min-h-0 overflow-y-auto thin-scrollbar pr-3 px-2 py-2 space-y-4" aria-live="polite" ref={messagesRef}>
+        <div className="qa-messages flex-1 min-h-0 overflow-y-auto thin-scrollbar px-2 py-2 pr-3 space-y-5" aria-live="polite" ref={messagesRef}>
           {messages.map((message) => <QaMessageView key={message.id} message={message} />)}
           {messages.length === 0 ? <p className="qa-empty text-xs text-zinc-400">选择或新建一个会话</p> : null}
         </div>
-        <form className="qa-form shrink-0 pt-3 mt-2 border-t border-zinc-200/80" onSubmit={submit}>
-          <label className="mb-2 flex items-center gap-2 text-xs text-zinc-600"><input aria-label="深度思考" type="checkbox" checked={thinkingMode === "enabled"} disabled={busy} onChange={(event) => void changeThinkingMode(event.target.checked)} />深度思考{modeSaving ? <span role="status">保存中…</span> : null}</label>
-          {canSelectModel ? <label className="mb-2 flex items-center justify-end gap-2 text-xs text-zinc-500"><span>模型</span><select className={`${FORM_SELECT_CLASS} h-8 w-auto min-w-36 text-xs`} disabled={busy} onChange={(event) => setModelId(event.target.value)} value={modelId}>{models.map((model) => <option key={model} value={model}>{model}</option>)}</select></label> : null}
+        <form className="qa-form shrink-0 pt-3.5 mt-2 border-t border-zinc-200/80" onSubmit={submit}>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-xs text-zinc-600"><input aria-label="深度思考" type="checkbox" checked={thinkingMode === "enabled"} disabled={busy} onChange={(event) => void changeThinkingMode(event.target.checked)} />深度思考{modeSaving ? <span role="status">保存中…</span> : null}</label>
+            {canSelectModel ? <label className="flex items-center gap-2 text-xs text-zinc-500"><span>模型</span><select className={`${FORM_SELECT_CLASS} h-8 w-auto min-w-36 text-xs`} disabled={busy} onChange={(event) => setModelId(event.target.value)} value={modelId}>{models.map((model) => <option key={model} value={model}>{model}</option>)}</select></label> : null}
+          </div>
           <div className="flex items-end gap-2.5">
-          <textarea aria-label="问题" className="flex-1 min-h-[38px] max-h-[96px] rounded-xl border border-zinc-300 bg-white/95 px-3.5 py-2 text-sm leading-snug text-gray-900 placeholder:text-zinc-400 focus:border-[#1B4332] focus:ring-2 focus:ring-[#1B4332]/15 focus:outline-none resize-none thin-scrollbar" onChange={(event) => setQuestion(limitQaQuestionChars(event.target.value, questionMaxChars))} onKeyDown={handleQuestionKeyDown} placeholder="输入你的问题…" rows={1} value={question} />
-            <Button className="h-9 shrink-0 px-4" disabled={busy || !question.trim() || countQaQuestionChars(question) > questionMaxChars} icon={<Send aria-hidden="true" className="h-4 w-4" />} type="submit" variant="primary">{busy ? "处理中…" : "提问"}</Button>
+            <textarea aria-label="问题" className="flex-1 min-w-0 min-h-[40px] max-h-[120px] rounded-xl border border-zinc-300 bg-white/95 px-3.5 py-2 text-sm leading-snug text-gray-900 placeholder:text-zinc-400 focus:border-[#1B4332] focus:ring-2 focus:ring-[#1B4332]/15 focus:outline-none resize-none thin-scrollbar" onChange={(event) => setQuestion(limitQaQuestionChars(event.target.value, questionMaxChars))} onKeyDown={handleQuestionKeyDown} placeholder="输入你的问题…" ref={questionRef} rows={1} value={question} />
+            <Button className="h-10 shrink-0 px-4" disabled={busy || !question.trim() || countQaQuestionChars(question) > questionMaxChars} icon={<Send aria-hidden="true" className="h-4 w-4" />} type="submit" variant="primary">{busy ? "处理中…" : "提问"}</Button>
             {generating ? <Button onClick={() => abortRef.current?.abort()} type="button" variant="neutral">取消生成</Button> : null}
           </div>
           <div className="mt-1.5 flex items-center justify-between gap-3 text-[11px] text-zinc-400">
@@ -299,10 +315,10 @@ function QaMessageView({ message }: { message: UiMessage }) {
   return (
     <article className="qa-message space-y-3">
       <div className="flex justify-end">
-      <p className="qa-question max-w-[78%] rounded-2xl rounded-tr-sm bg-[#ECFDF5] border border-emerald-900/15 px-3.5 py-2 text-sm text-[#1B4332] leading-relaxed whitespace-pre-wrap break-words">{message.question}</p>
+        <p className="qa-question m-0 max-w-[75%] rounded-2xl rounded-tr-sm bg-[#ECFDF5] border border-emerald-900/15 px-4 py-2.5 text-sm text-[#1B4332] leading-relaxed whitespace-pre-wrap break-words">{message.question}</p>
       </div>
       <div className="flex justify-start">
-        <div className="qa-answer-card max-w-[88%] rounded-2xl rounded-tl-sm bg-white/95 border border-zinc-200/80 p-4 shadow-2xs text-sm text-zinc-800 leading-relaxed space-y-3">
+        <div className="qa-answer-card min-w-0 max-w-[85%] rounded-2xl rounded-tl-sm bg-white/95 border border-zinc-200/80 p-4 md:p-5 shadow-2xs text-sm text-zinc-800 leading-relaxed space-y-3 break-words">
           <p role="status" className="m-0 text-xs text-zinc-500">{message.errorText ?? statusText}</p>
           {message.answer && (status === "succeeded" || status === "refused")
             ? <QaAnswerMarkdown answer={message.answer} citations={message.citations} />
@@ -313,7 +329,7 @@ function QaMessageView({ message }: { message: UiMessage }) {
               {citedArticles.map(({ citation, quotes }) => <li key={citation.slug}>
                 {citation.availability === "changed" || citation.availability === "unavailable"
                   ? <span className="font-medium text-zinc-600">{citation.title}</span>
-                  : <a className="font-medium text-[#1B4332] hover:underline" href={citation.url}>{citation.title}</a>}
+                  : <a className="font-medium text-[#1B4332] hover:underline" href={citation.url} rel="noopener noreferrer" target="_blank">{citation.title}</a>}
                 {citation.availability === "changed" ? <span className="ml-2">来源已更新，当前页面可能与回答依据不同。</span> : null}
                 {citation.availability === "unavailable" ? <span className="ml-2">来源已下架或删除，当前页面不可用。</span> : null}
                 <details className="mt-1">

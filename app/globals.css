@@ -40,28 +40,28 @@
   background-color: rgba(113, 113, 122, 0.55);
 }
 
-body:has(.admin-markdown-page) {
+body:has(:is(.admin-markdown-page, .admin-ai-page)) {
   overflow: hidden;
 }
 
-.site-frame:has(.admin-markdown-page) {
+.site-frame:has(:is(.admin-markdown-page, .admin-ai-page)) {
   height: 100vh;
   min-height: 0;
   overflow: hidden;
 }
 
-.site-frame:has(.admin-markdown-page) .main-column {
+.site-frame:has(:is(.admin-markdown-page, .admin-ai-page)) .main-column {
   height: 100%;
   min-height: 0;
 }
 
-.site-frame:has(.admin-markdown-page) > .main-column > .topbar,
-.site-frame:has(.admin-markdown-page) > .main-column > .site-footer,
-.site-frame:has(.admin-markdown-page) > .main-column > .back-to-top {
+.site-frame:has(:is(.admin-markdown-page, .admin-ai-page)) > .main-column > .topbar,
+.site-frame:has(:is(.admin-markdown-page, .admin-ai-page)) > .main-column > .site-footer,
+.site-frame:has(:is(.admin-markdown-page, .admin-ai-page)) > .main-column > .back-to-top {
   display: none;
 }
 
-.site-frame:has(.admin-markdown-page) .main-content {
+.site-frame:has(:is(.admin-markdown-page, .admin-ai-page)) .main-content {
   display: flex;
   min-height: 0;
   max-width: none;
@@ -553,7 +553,6 @@ input:focus-visible {
 .admin-article-preview details { margin-top: 12px; color: var(--muted); font-size: 11px; }
 .admin-article-preview summary { cursor: pointer; }
 @media (max-width: 760px) { .article-upload-form { grid-template-columns: minmax(0, 1fr); align-items: stretch; } .admin-article-meta { flex-direction: column; gap: 2px; } }
-.qa-disabled { margin-top: 24px; padding: 20px; color: #52525b; background: rgb(2 44 34 / 3%); border: 1px solid rgb(228 228 231 / 70%); border-radius: 12px; font-size: 14px; }
 
 .main-column {
   display: flex;

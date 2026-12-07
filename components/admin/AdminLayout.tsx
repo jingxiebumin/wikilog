@@ -15,7 +15,7 @@ export function AdminLayout({ active, title, children }: AdminLayoutProps) {
       <GlassCard className="admin-layout-nav sticky top-24 self-start p-3" variant="admin">
         <AdminWorkspaceNav active={active} />
       </GlassCard>
-      <GlassCard className={`admin-layout-content min-h-[calc(100vh-12.25rem)] flex flex-col p-6 md:p-8 ${active === "/admin/ai" ? "h-[calc(100vh-12.25rem)] min-h-[460px] overflow-hidden" : ""}`} variant="admin">
+      <GlassCard className="admin-layout-content min-h-[calc(100vh-12.25rem)] flex flex-col p-6 md:p-8" variant="admin">
         <header className="shrink-0 mb-5 flex items-center gap-2 border-b border-zinc-200/70 pb-3.5 text-sm">
           <span aria-hidden="true" className="text-xs text-[#1B4332]">◆</span>
           <span className="text-zinc-500">管理员设置</span>

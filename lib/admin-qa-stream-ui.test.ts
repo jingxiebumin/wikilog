@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AdminQa } from "@/components/admin-qa";
 import type { QaThinkingMode } from "@/lib/qa/service";
 
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
+const navigation = vi.hoisted(() => ({ search: "" }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(navigation.search) }));
 vi.mock("@/components/toast", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 const session = { id: "session-1", title: "已有会话", thinkingMode: "disabled" as QaThinkingMode, createdAt: "2026-12-01", updatedAt: "2026-12-01" };
 const props = { enabled: true, models: ["deepseek-chat"], canSelectModel: false, initialSessions: [session], initialMessages: [] };
@@ -29,9 +30,58 @@ function submit(question = "事务有什么作用？") {
 async function start(send: ReturnType<typeof transport>["send"]) {
   await send({ type: "start", sessionId: "session-1", messageId: "message-1" });
 }
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); navigation.search = ""; vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("管理员问答 SSE 页面", () => {
+  it("文章预填问题只保留在新会话草稿中，旧会话使用各自的输入", async () => {
+    const question = "请基于《Redis 入门》的原文回答：";
+    navigation.search = new URLSearchParams({ question }).toString();
+    const secondSession = { ...session, id: "session-2", title: "另一会话" };
+    const fetchMock = vi.fn(async (url: RequestInfo | URL) => Response.json({
+      session: { ...(String(url).endsWith("session-2") ? secondSession : session), messages: [] },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(createElement(AdminQa, { ...props, initialSessions: [session, secondSession] }));
+    const textarea = screen.getByRole("textbox", { name: "问题" }) as HTMLTextAreaElement;
+    expect(textarea.value).toBe(question);
+
+    fireEvent.click(screen.getByRole("button", { name: /已有会话/ }));
+    await screen.findByRole("heading", { name: "已有会话" });
+    expect(textarea.value).toBe("");
+    fireEvent.change(textarea, { target: { value: "旧会话自己的问题" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /另一会话/ }));
+    await screen.findByRole("heading", { name: "另一会话" });
+    expect(textarea.value).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: "新建" }));
+    expect(textarea.value).toBe(question);
+    fireEvent.click(screen.getByRole("button", { name: /已有会话/ }));
+    await screen.findByRole("heading", { name: "已有会话" });
+    expect(textarea.value).toBe("旧会话自己的问题");
+  });
+
+  it("在新会话中预填文章问题，避免发送到上次会话", async () => {
+    const question = "请基于《Redis 入门》的原文回答：";
+    navigation.search = new URLSearchParams({ question }).toString();
+    const { fetchMock, send } = transport();
+    render(createElement(AdminQa, { ...props, defaultThinkingMode: "enabled" }));
+    expect((screen.getByRole("textbox", { name: "问题" }) as HTMLTextAreaElement).value).toBe(question);
+    expect(screen.getByRole("heading", { name: "新问答" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "删除会话" })).toBeNull();
+    expect((screen.getByRole("checkbox", { name: "深度思考" }) as HTMLInputElement).checked).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "提问" }));
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/admin/qa/sessions");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({ question, thinkingMode: "enabled" });
+    await start(send);
+    await send(done);
+    expect((screen.getByRole("textbox", { name: "问题" }) as HTMLTextAreaElement).value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "新建" }));
+    expect((screen.getByRole("textbox", { name: "问题" }) as HTMLTextAreaElement).value).toBe("");
+  });
+
   it("uses Unicode code points for input trimming and counter, including emoji at the configured boundary", () => {
     render(createElement(AdminQa, { ...props, questionMaxChars: 3 }));
     const textarea = screen.getByRole("textbox", { name: "问题" }) as HTMLTextAreaElement;

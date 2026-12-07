@@ -72,7 +72,7 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
                 ? <FavoriteButton initialFavorite={favorite} slug={article.slug} />
                 : !session ? <Link className="favorite-login-link inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200/90 bg-white/75 px-3 text-xs font-medium text-zinc-700 transition-colors hover:border-[#1B4332] hover:bg-[#ECFDF5] hover:text-[#1B4332]" href="/login">登录后收藏</Link> : null}
               {session?.role === "admin" && !session.passwordResetRequired && qaSettings.enabled
-                ? <Link className="article-qa-link inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#1B4332]/25 bg-emerald-900/10 px-3 text-xs font-medium text-[#1B4332] transition-colors hover:border-[#1B4332] hover:bg-[#1B4332] hover:text-white" href={`/admin/ai?question=${encodeURIComponent(`请基于《${article.title}》的原文回答：`)}`}><MessageCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />基于本文提问</Link>
+                ? <Link className="article-qa-link inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#1B4332]/25 bg-emerald-900/10 px-3 text-xs font-medium text-[#1B4332] transition-colors hover:border-[#1B4332] hover:bg-[#1B4332] hover:text-white" href={`/admin/ai?question=${encodeURIComponent(`请基于《${article.title}》的原文回答：`)}`} rel="noopener noreferrer" target="_blank"><MessageCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />基于本文提问</Link>
                 : null}
             </div>
           </header>
