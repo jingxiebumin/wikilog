@@ -450,6 +450,31 @@ describe("Q&A repository", () => {
     })).rejects.toThrow("Q&A session is not available.");
   });
 
+  it("stores validated AI titles once and orders summaries by the latest submitted question", async () => {
+    const firstSession = await createSession();
+    const secondSession = await createSession();
+    const first = await qaRepository.beginQuestion({ adminId, sessionId: firstSession, question: "请基于《Redis》的原文回答：Redis 向量搜索", day: "2026-11-15" });
+    const second = await qaRepository.beginQuestion({ adminId, sessionId: secondSession, question: "事务", day: "2026-11-15" });
+    await qaRepository.settleQuestion({ adminId, messageId: first.messageId, status: "succeeded", answer: "回答", sessionTitle: "Redis 向量搜索" });
+    await qaRepository.settleQuestion({ adminId, messageId: second.messageId, status: "failed" });
+    const sessions = await qaRepository.listSessions(adminId);
+    expect(sessions).toHaveLength(2);
+    expect(sessions[0]).toMatchObject({ id: secondSession, title: "事务", titleSource: "fallback" });
+    expect(sessions[1]).toMatchObject({ id: firstSession, title: "Redis 向量搜索", titleSource: "ai", lastQuestionAt: expect.any(String) });
+
+    const another = await qaRepository.beginQuestion({ adminId, sessionId: firstSession, question: "后续追问", day: "2026-11-15" });
+    await qaRepository.settleQuestion({ adminId, messageId: another.messageId, status: "failed", sessionTitle: "不得覆盖" });
+    await expect(qaRepository.getSessionSummary!(adminId, firstSession)).resolves.toMatchObject({ title: "Redis 向量搜索", titleSource: "ai" });
+  });
+
+  it("leaves AI titles on fallback summaries when model title metadata is invalid", async () => {
+    const sessionId = await createSession();
+    const question = "请基于《Redis》的原文回答：向量索引";
+    const pending = await qaRepository.beginQuestion({ adminId, sessionId, question, day: "2026-11-15" });
+    await qaRepository.settleQuestion({ adminId, messageId: pending.messageId, status: "succeeded", answer: "回答", sessionTitle: "<script>不安全</script>" });
+    await expect(qaRepository.getSessionSummary!(adminId, sessionId)).resolves.toMatchObject({ title: "Redis：向量索引", titleSource: "fallback" });
+  });
+
   it("reclaims crashed processing questions after the maximum configured request plus queue budget, preserving a 365-second active request", async () => {
     const sessionId = await createSession();
     const crashed = await qaRepository.beginQuestion({ adminId, sessionId, question: "crashed", day: "2026-11-15" });

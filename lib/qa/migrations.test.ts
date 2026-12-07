@@ -19,10 +19,11 @@ describe("Q&A migration compatibility", () => {
       expect((await database.query("SELECT enabled, default_thinking_mode, diagnostic_logging_enabled, question_max_chars, request_timeout_seconds FROM ai_qa_settings")).rows).toEqual([{ enabled: false, default_thinking_mode: "disabled", diagnostic_logging_enabled: true, question_max_chars: 2000, request_timeout_seconds: 60 }]);
       const defaults = await database.query<{ table_name: string; column_default: string }>("SELECT table_name, column_default FROM information_schema.columns WHERE column_name = 'thinking_mode' AND table_name IN ('qa_sessions', 'qa_messages') ORDER BY table_name");
       expect(defaults.rows).toEqual([{ table_name: "qa_messages", column_default: "'disabled'::text" }, { table_name: "qa_sessions", column_default: "'disabled'::text" }]);
+      expect((await database.query("SELECT column_default FROM information_schema.columns WHERE table_name = 'qa_sessions' AND column_name = 'title_source'")).rows).toEqual([{ column_default: "'fallback'::text" }]);
     } finally { await database.close(); }
   });
 
-  it.each(["0018", "0019", "0020"])("preserves existing sessions, messages, citations and quotas when upgrading from before %s", async (boundary) => {
+  it.each(["0018", "0019", "0020", "0021"])("preserves existing sessions, messages, citations and quotas when upgrading from before %s", async (boundary) => {
     const database = new PGlite();
     try {
       const names = await files();
@@ -36,7 +37,7 @@ describe("Q&A migration compatibility", () => {
       await database.query("INSERT INTO qa_citations (message_id, article_version_id, slug, title, url, quote) VALUES ($1, $2, 'legacy-article', '旧文章', '/articles/1', '旧原文')", [message, version]);
       await database.query("INSERT INTO qa_daily_quotas (admin_id, quota_day, successful_count) VALUES ($1, '2026-12-01', 5)", [user]);
       if (boundary !== "0018") await database.query("UPDATE ai_qa_settings SET enabled = true, daily_success_limit = 7, answer_max_chars = 900");
-      if (boundary === "0020") {
+      if (boundary === "0020" || boundary === "0021") {
         await database.query("UPDATE ai_qa_settings SET default_thinking_mode = 'enabled', diagnostic_logging_enabled = false");
         await database.query("UPDATE qa_sessions SET thinking_mode = 'enabled'");
         await database.query("UPDATE qa_messages SET thinking_mode = 'enabled'");
@@ -46,9 +47,11 @@ describe("Q&A migration compatibility", () => {
       await apply(database, names.filter((name) => name >= boundary));
       for (let i = 0; i < tables.length; i += 1) {
         const after = (await database.query<Record<string, unknown>>(`SELECT * FROM ${tables[i]}`)).rows;
-        expect(after).toEqual(before[i].map((row) => i < 2 ? { ...row, thinking_mode: row.thinking_mode ?? "disabled" } : row));
+        expect(after).toEqual(before[i].map((row) => i === 0
+          ? { ...row, thinking_mode: row.thinking_mode ?? "disabled", title_source: row.title === "新问答" ? "fallback" : "legacy" }
+          : i === 1 ? { ...row, thinking_mode: row.thinking_mode ?? "disabled" } : row));
       }
-      expect((await database.query("SELECT enabled, daily_success_limit, answer_max_chars, default_thinking_mode, diagnostic_logging_enabled FROM ai_qa_settings")).rows[0]).toEqual({ enabled: boundary !== "0018", daily_success_limit: boundary !== "0018" ? 7 : 5, answer_max_chars: boundary !== "0018" ? 900 : 800, default_thinking_mode: boundary === "0020" ? "enabled" : "disabled", diagnostic_logging_enabled: boundary !== "0020" });
+      expect((await database.query("SELECT enabled, daily_success_limit, answer_max_chars, default_thinking_mode, diagnostic_logging_enabled FROM ai_qa_settings")).rows[0]).toEqual({ enabled: boundary !== "0018", daily_success_limit: boundary !== "0018" ? 7 : 5, answer_max_chars: boundary !== "0018" ? 900 : 800, default_thinking_mode: boundary === "0020" || boundary === "0021" ? "enabled" : "disabled", diagnostic_logging_enabled: boundary !== "0020" && boundary !== "0021" });
       await database.query("INSERT INTO qa_messages (session_id, admin_id, quota_day, submission_sequence, question, status) VALUES ($1, $2, '2026-12-01', 2, $3, 'processing')", [session, user, "🙂".repeat(10000)]);
       await expect(database.query("INSERT INTO qa_messages (session_id, admin_id, quota_day, submission_sequence, question, status) VALUES ($1, $2, '2026-12-01', 3, $3, 'processing')", [session, user, "问".repeat(10001)])).rejects.toThrow();
       await database.query("UPDATE qa_daily_quotas SET successful_count = 7");

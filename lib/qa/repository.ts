@@ -3,6 +3,7 @@ import type { PoolClient, QueryResultRow } from "pg";
 import { pool } from "@/lib/db";
 import type { QaCitation, QaMessage, QaRepository, QaSession, QaSource, QaThinkingMode } from "./service";
 import { QA_SETTINGS_LIMITS } from "./settings-limits";
+import { fallbackQaSessionTitle, normalizeQaSessionTitle } from "./session-title";
 
 type Db = NonNullable<typeof pool>;
 type MessageRow = QueryResultRow & {
@@ -146,42 +147,41 @@ async function messagesForSession(sessionId: string): Promise<QaMessage[]> {
   })));
 }
 
+type SessionRow = QueryResultRow & {
+  id: string; title: string; title_source: NonNullable<QaSession["titleSource"]>;
+  thinking_mode: QaThinkingMode; created_at: Date; updated_at: Date; last_question_at: Date | null;
+};
+const sessionColumns = `s.id, s.title, s.title_source, s.thinking_mode, s.created_at, s.updated_at,
+  (SELECT max(m.created_at) FROM qa_messages m WHERE m.session_id = s.id AND m.del_flag = false) AS last_question_at`;
+function sessionSummary(row: SessionRow): Omit<QaSession, "messages"> {
+  return { id: row.id, title: row.title, titleSource: row.title_source, thinkingMode: row.thinking_mode,
+    createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString(),
+    lastQuestionAt: row.last_question_at?.toISOString() ?? null };
+}
+
 export const qaRepository: QaRepository = {
+  async getSessionSummary(adminId, sessionId) {
+    const result = await database().query<SessionRow>(`
+      SELECT ${sessionColumns} FROM qa_sessions s
+      WHERE s.id = $1 AND s.admin_id = $2 AND s.del_flag = false
+    `, [sessionId, adminId]);
+    return result.rows[0] ? sessionSummary(result.rows[0]) : undefined;
+  },
+
   async getSession(adminId, sessionId): Promise<QaSession | undefined> {
     await expireStaleQuestionsForAdmin(adminId);
-    const result = await database().query<QueryResultRow & {
-      id: string; title: string; thinking_mode: QaThinkingMode; created_at: Date; updated_at: Date;
-    }>(`
-      SELECT id, title, thinking_mode, created_at, updated_at FROM qa_sessions
-      WHERE id = $1 AND admin_id = $2 AND del_flag = false
-    `, [sessionId, adminId]);
-    const row = result.rows[0];
-    if (!row) return undefined;
-    return {
-      id: row.id,
-      title: row.title,
-      createdAt: row.created_at.toISOString(),
-      updatedAt: row.updated_at.toISOString(),
-      thinkingMode: row.thinking_mode,
-      messages: await messagesForSession(row.id),
-    };
+    const summary = await qaRepository.getSessionSummary!(adminId, sessionId);
+    return summary ? { ...summary, messages: await messagesForSession(summary.id) } : undefined;
   },
 
   async listSessions(adminId) {
-    const result = await database().query<QueryResultRow & {
-      id: string; title: string; thinking_mode: QaThinkingMode; created_at: Date; updated_at: Date;
-    }>(`
-      SELECT id, title, thinking_mode, created_at, updated_at FROM qa_sessions
-      WHERE admin_id = $1 AND del_flag = false
-      ORDER BY updated_at DESC, id
+    const result = await database().query<SessionRow>(`
+      SELECT ${sessionColumns} FROM qa_sessions s
+      WHERE s.admin_id = $1 AND s.del_flag = false
+        AND EXISTS (SELECT 1 FROM qa_messages m WHERE m.session_id = s.id AND m.del_flag = false)
+      ORDER BY last_question_at DESC, s.id
     `, [adminId]);
-    return result.rows.map((row) => ({
-      id: row.id,
-      title: row.title,
-      createdAt: row.created_at.toISOString(),
-      updatedAt: row.updated_at.toISOString(),
-      thinkingMode: row.thinking_mode,
-    }));
+    return result.rows.map(sessionSummary);
   },
 
   async deleteSession(adminId, sessionId) {
@@ -211,6 +211,7 @@ export const qaRepository: QaRepository = {
     let queuedMessageId = "";
     let submissionSequence = 0;
     let activeSessionId = sessionId ?? "";
+    let titleQuestion: string | undefined;
     try {
       await client.query("BEGIN");
       if (!activeSessionId) {
@@ -223,12 +224,13 @@ export const qaRepository: QaRepository = {
         if (!created.rows[0]) throw new Error("Admin account is not available.");
         activeSessionId = created.rows[0].id;
       }
-      const session = await client.query<{ id: string; submission_sequence: string; thinking_mode: QaThinkingMode }>(`
+      const session = await client.query<{ id: string; submission_sequence: string; thinking_mode: QaThinkingMode; title_source: string }>(`
         UPDATE qa_sessions SET next_submission_sequence = next_submission_sequence + 1,
-          thinking_mode = COALESCE($3, thinking_mode), updated_at = now()
+          thinking_mode = COALESCE($3, thinking_mode), updated_at = now(),
+          title = CASE WHEN title_source = 'fallback' AND next_submission_sequence = 1 THEN $4 ELSE title END
         WHERE id = $1 AND admin_id = $2 AND del_flag = false
-        RETURNING id, next_submission_sequence - 1 AS submission_sequence, thinking_mode
-      `, [activeSessionId, adminId, thinkingMode ?? null]);
+        RETURNING id, next_submission_sequence - 1 AS submission_sequence, thinking_mode, title_source
+      `, [activeSessionId, adminId, thinkingMode ?? null, fallbackQaSessionTitle(question)]);
       if (!session.rows[0]) throw new Error("Q&A session is not available.");
       submissionSequence = Number(session.rows[0].submission_sequence);
       thinkingMode = session.rows[0].thinking_mode;
@@ -237,6 +239,13 @@ export const qaRepository: QaRepository = {
         VALUES ($1, $2, $3, $4, $5, $6, 'queued') RETURNING id
       `, [activeSessionId, adminId, day, submissionSequence, question, thinkingMode]);
       queuedMessageId = message.rows[0].id;
+      if (session.rows[0].title_source === "fallback") {
+        const first = await client.query<{ question: string }>(`
+          SELECT question FROM qa_messages WHERE session_id = $1 AND del_flag = false
+          ORDER BY submission_sequence LIMIT 1
+        `, [activeSessionId]);
+        titleQuestion = first.rows[0]?.question;
+      }
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");
@@ -262,6 +271,7 @@ export const qaRepository: QaRepository = {
         thinkingMode: thinkingMode ?? defaultThinkingMode,
         waitedMs: Date.now() - startedAt,
         submissionSequence,
+        titleQuestion,
       };
     } catch (error) {
       await quotaClient.query("ROLLBACK");
@@ -353,9 +363,13 @@ export const qaRepository: QaRepository = {
       }
       await client.query(`
         UPDATE qa_sessions SET updated_at = now(),
-          title = CASE WHEN title = '新问答' THEN left($2, 80) ELSE title END
-        WHERE id = $1
-      `, [row.session_id, row.question]);
+          title = CASE WHEN title_source = 'fallback' AND $3::text IS NOT NULL THEN $3
+            WHEN title_source = 'fallback' AND title = '新问答' THEN $2 ELSE title END,
+          title_source = CASE WHEN title_source = 'fallback' AND $3::text IS NOT NULL THEN 'ai' ELSE title_source END
+        WHERE id = $1 AND admin_id = $4 AND del_flag = false
+      `, [row.session_id, fallbackQaSessionTitle(row.question),
+        input.status === "succeeded" && !sourcesChanged && successCounted ? normalizeQaSessionTitle(input.sessionTitle) ?? null : null,
+        input.adminId]);
       // Roll back message/citations/quota together if cancellation won before commit.
       input.signal?.throwIfAborted();
       await client.query("COMMIT");

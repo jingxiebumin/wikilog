@@ -41,4 +41,14 @@ describe("browser Q&A SSE decoding", () => {
     await expect(collect(response(frame(start) + frame({ ...done, citations: [{ articleVersionId: "v", slug: "s", title: "x", url: "javascript:alert(1)", quote: "x" }] })))).rejects.toThrow();
     await expect(collect(response(frame(start) + frame({ type: "done", answer: "x" })))).rejects.toThrow();
   });
+
+  it("validates and passes through an optional server-generated session summary", async () => {
+    const session = { id: "session", title: "Redis 向量索引", titleSource: "ai", createdAt: "2026-12-07T02:00:00Z", updatedAt: "2026-12-07T02:00:00Z", lastQuestionAt: "2026-12-07T02:00:00Z" };
+    const events = await collect(response(frame({ ...start, session }) + frame({ ...done, session })));
+    expect(events[0]).toMatchObject({ type: "start", session });
+    expect(events.at(-1)).toMatchObject({ type: "done", session });
+    const rejected = await collect(response(frame({ ...start, session: { ...session, id: "other" } }) + frame(done)));
+    expect(rejected[0]).toMatchObject({ type: "start" });
+    expect("session" in rejected[0]).toBe(false);
+  });
 });

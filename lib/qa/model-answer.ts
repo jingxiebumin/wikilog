@@ -1,4 +1,5 @@
 export type ModelAnswer = {
+  session_title?: unknown;
   answer: string;
   refused: boolean;
   evidence_supported: boolean;

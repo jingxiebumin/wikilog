@@ -12,6 +12,8 @@ import { QaAnswerMarkdown } from "@/components/qa-answer-markdown";
 
 import { QaClientStreamError, qaStreamErrorMessage, readQaStream } from "@/lib/qa/client-stream";
 import { countQaQuestionChars, limitQaQuestionChars } from "@/lib/qa/question-length";
+import { groupQaSessions, millisecondsUntilShanghaiMidnight } from "@/lib/qa/session-groups";
+import { fallbackQaSessionTitle } from "@/lib/qa/session-title";
 
 type SessionSummary = Omit<QaSession, "messages">;
 type UiStatus = "queued" | "thinking" | "generating" | "succeeded" | "refused" | "failed" | "timed_out" | "cancelled";
@@ -74,6 +76,23 @@ export function AdminQa({
   const [pendingRemoval, setPendingRemoval] = useState<SessionSummary>();
   const messagesRef = useRef<HTMLDivElement>(null);
   const questionRef = useRef<HTMLTextAreaElement>(null);
+  const [groupTime, setGroupTime] = useState(() => Date.now());
+  const sessionGroups = groupQaSessions(sessions, groupTime);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = () => {
+      const now = Date.now();
+      setGroupTime(now);
+      clearTimeout(timer);
+      timer = setTimeout(refresh, millisecondsUntilShanghaiMidnight(now) + 50);
+    };
+    const onVisibility = () => { if (!document.hidden) refresh(); };
+    refresh();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => { clearTimeout(timer); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", onVisibility); };
+  }, []);
 
   useEffect(() => {
     const textarea = questionRef.current;
@@ -96,7 +115,8 @@ export function AdminQa({
     setSelectedId(id);
     setMessages(result.session.messages);
     setThinkingMode(result.session.thinkingMode ?? defaultThinkingMode);
-    setSessions((current) => current.map((item) => item.id === id ? { ...item, thinkingMode: result.session.thinkingMode } : item));
+    const summary = result.session;
+    setSessions((current) => current.map((item) => item.id === id ? summary : item));
   }
 
   async function selectSession(id: string) {
@@ -171,10 +191,11 @@ export function AdminQa({
           update({ id: messageId });
           setSelectedId(sessionId);
           setQuestion("");
+          setGroupTime(Date.now());
           setSessions((current) => {
             const existing = current.find((item) => item.id === sessionId);
             const now = new Date().toISOString();
-            return [{ ...(existing ?? { id: sessionId, title: submittedQuestion.slice(0, 80), createdAt: now }), thinkingMode, updatedAt: now }, ...current.filter((item) => item.id !== sessionId)];
+            return [event.session ?? { ...(existing ?? { id: sessionId, title: fallbackQaSessionTitle(submittedQuestion), titleSource: "fallback", createdAt: now }), thinkingMode, updatedAt: now, lastQuestionAt: now }, ...current.filter((item) => item.id !== sessionId)];
           });
         } else if (event.type === "reasoning") {
           update({ status: "processing", uiStatus: event.state === "started" && !received ? "thinking" : "generating" });
@@ -183,6 +204,7 @@ export function AdminQa({
           update({ status: "processing", uiStatus: "generating" });
         } else if (event.type === "done") {
           terminal = true;
+          if (event.session) setSessions((current) => current.map((item) => item.id === event.sessionId ? event.session! : item));
           window.clearInterval(timer);
           update({ id: event.messageId, status: event.status, uiStatus: event.status, answer: event.answer,
             citations: event.citations.map((citation, index) => ({ ...citation, id: `${event.messageId}-${index}` })),
@@ -243,12 +265,17 @@ export function AdminQa({
           <Button className="h-9 shrink-0 px-3 text-sm" disabled={busy} onClick={createSession} type="button" variant="primary">新建</Button>
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto thin-scrollbar space-y-1.5 mt-3 pr-1">
-          {sessions.map((session) => (
+          {sessionGroups.map((group) => <section aria-label={group.label} className="mb-4 last:mb-0" key={group.label}>
+            <h3 className="m-0 px-3 pt-1 pb-2 text-[11px] font-medium text-zinc-400">{group.label}</h3>
+            <div className="space-y-1.5">
+          {group.sessions.map((session) => (
             <button aria-current={selectedId === session.id ? "page" : undefined} className={`qa-session-item flex w-full min-h-0 items-center justify-between gap-2 border-0 text-left text-sm disabled:opacity-50 disabled:cursor-wait ${selectedId === session.id ? "bg-emerald-900/12 text-[#1B4332] font-medium rounded-xl px-3 py-2.5 cursor-pointer" : "bg-transparent text-zinc-700 hover:bg-zinc-100/80 rounded-xl px-3 py-2.5 transition-colors cursor-pointer"}`} key={session.id} disabled={busy} onClick={() => void selectSession(session.id)} type="button">
-              <span className="min-w-0 truncate">{session.title}</span><time className="shrink-0 text-[11px] text-zinc-400">{new Date(session.updatedAt).toLocaleDateString("zh-CN")}</time>
+              <span className="min-w-0 truncate" title={session.title}>{session.title}</span>
             </button>
           ))}
-          {sessions.length === 0 ? <p className="qa-empty px-3 py-2 text-xs text-zinc-400">暂无会话</p> : null}
+            </div>
+          </section>)}
+          {sessionGroups.length === 0 ? <p className="qa-empty px-3 py-2 text-xs text-zinc-400">暂无会话</p> : null}
         </div>
       </aside>
       <section className="qa-conversation flex-1 min-w-0 flex flex-col h-full min-h-0 p-5 md:p-6" aria-label="文章问答">

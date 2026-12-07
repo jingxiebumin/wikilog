@@ -1,4 +1,7 @@
 import "server-only";
+import type { QaSession } from "./service";
+
+export type QaSessionSummary = Omit<QaSession, "messages">;
 
 export type DeepSeekUsage = {
   prompt_tokens?: number;
@@ -133,10 +136,10 @@ export async function* parseDeepSeekSse(input: StreamInput): AsyncGenerator<Deep
 }
 
 export type QaStreamEvent =
-  | { type: "start"; messageId: string; sessionId: string }
+  | { type: "start"; messageId: string; sessionId: string; session?: QaSessionSummary }
   | { type: "reasoning"; state: "started" | "finished" }
   | { type: "delta"; content: string }
-  | { type: "done"; messageId: string; sessionId: string; status: "succeeded" | "refused"; answer: string; citations: Array<{ articleVersionId: string; slug: string; title: string; url: string; quote: string }>; inputTokens: number; outputTokens: number }
+  | { type: "done"; messageId: string; sessionId: string; session?: QaSessionSummary; status: "succeeded" | "refused"; answer: string; citations: Array<{ articleVersionId: string; slug: string; title: string; url: string; quote: string }>; inputTokens: number; outputTokens: number }
   | { type: "error"; code: string; message: string }
   | { type: "cancelled"; messageId: string; sessionId: string };
 

@@ -7,6 +7,7 @@ import { QA_SETTINGS_DEFAULTS, QA_THINKING_MODES, type QaBusinessSettings } from
 import type { DeepSeekSseChunk, QaStreamEvent } from "./sse";
 import { AnswerDeltaProjector, parseQaModelAnswer, QaStreamError } from "./model-answer";
 import { countQaQuestionChars } from "./question-length";
+import { normalizeQaSessionTitle } from "./session-title";
 
 export type QaThinkingMode = "disabled" | "enabled";
 
@@ -32,6 +33,8 @@ export type QaWikiPage = {
 export type QaSession = {
   id: string;
   title: string;
+  titleSource?: "legacy" | "fallback" | "ai";
+  lastQuestionAt?: string | null;
   createdAt: string;
   updatedAt: string;
   thinkingMode?: QaThinkingMode;
@@ -52,6 +55,7 @@ export type QaMessage = {
 };
 
 export type QaRepository = {
+  getSessionSummary?(adminId: string, sessionId: string): Promise<Omit<QaSession, "messages"> | undefined>;
   getSession(adminId: string, sessionId: string): Promise<QaSession | undefined>;
   listSessions(adminId: string): Promise<Omit<QaSession, "messages">[]>;
   deleteSession(adminId: string, sessionId: string): Promise<void>;
@@ -59,13 +63,14 @@ export type QaRepository = {
   searchPublishedSources(query: string, limit: number, maxCharacters?: number): Promise<QaSource[]>;
   findPublishedSources(articleVersionIds: string[], query: string, limit: number, maxCharacters?: number): Promise<QaSource[]>;
   waitForTurn(input: { adminId: string; sessionId: string; submissionSequence: number; timeoutMs?: number; signal?: AbortSignal }): Promise<boolean>;
-  beginQuestion(input: { adminId: string; sessionId?: string; question: string; day: string; thinkingMode?: QaThinkingMode; defaultThinkingMode?: QaThinkingMode }): Promise<{ messageId: string; sessionId: string; allowed: boolean; thinkingMode?: QaThinkingMode; waitExpired?: boolean; waitedMs?: number; submissionSequence?: number }>;
+  beginQuestion(input: { adminId: string; sessionId?: string; question: string; day: string; thinkingMode?: QaThinkingMode; defaultThinkingMode?: QaThinkingMode }): Promise<{ messageId: string; sessionId: string; allowed: boolean; thinkingMode?: QaThinkingMode; waitExpired?: boolean; waitedMs?: number; submissionSequence?: number; titleQuestion?: string }>;
   settleQuestion(input: {
     adminId: string;
     messageId: string;
     status: "succeeded" | "refused" | "failed" | "timed_out";
     answer?: string;
     modelId?: string;
+    sessionTitle?: string;
     inputTokens?: number;
     outputTokens?: number;
     quotaDay?: string;
@@ -76,7 +81,7 @@ export type QaRepository = {
 };
 
 export type QaProvider = {
-  stream(input: { modelId: string; question: string; wikiPages: Array<Pick<QaWikiPage, "slug" | "title" | "body">>; sources: QaSource[]; thinkingMode?: QaThinkingMode; diagnosticsEnabled?: boolean; timeoutMs?: number; signal?: AbortSignal }): AsyncIterable<DeepSeekSseChunk>;
+  stream(input: { modelId: string; question: string; titleQuestion?: string; wikiPages: Array<Pick<QaWikiPage, "slug" | "title" | "body">>; sources: QaSource[]; thinkingMode?: QaThinkingMode; diagnosticsEnabled?: boolean; timeoutMs?: number; signal?: AbortSignal }): AsyncIterable<DeepSeekSseChunk>;
 };
 
 const requireAdmin = (session: Session | undefined): Session => {
@@ -172,7 +177,8 @@ export function createQaService(input: {
         } catch (error) { await logQaDiagnostic("messages.record-stream-failure", error, runtime.settings.diagnosticLoggingEnabled); }
       };
       try {
-        yield { type: "start", messageId: reservation.messageId, sessionId: reservation.sessionId };
+        const summary = await repository.getSessionSummary?.(admin.id, reservation.sessionId);
+        yield { type: "start", messageId: reservation.messageId, sessionId: reservation.sessionId, session: summary };
         signal?.throwIfAborted();
         const inOrder = await repository.waitForTurn({
           adminId: admin.id, sessionId: reservation.sessionId, submissionSequence: reservation.submissionSequence ?? 1,
@@ -180,13 +186,14 @@ export function createQaService(input: {
         });
         signal?.throwIfAborted();
         if (!inOrder) throw Object.assign(new Error("问答队列等待超时。"), { name: "TimeoutError" });
+        const titleQuestion = reservation.titleQuestion;
         const { sources, wikiPages } = await retrieveContext(input.question.trim(), runtime.settings);
         signal?.throwIfAborted();
         if (sources.length === 0) {
           const answer = "当前没有可供问答的已发布文章。";
           await repository.settleQuestion({ adminId: admin.id, messageId: reservation.messageId, status: "refused", answer, modelId: selectedModel });
           settled = true;
-          yield { type: "done", messageId: reservation.messageId, sessionId: reservation.sessionId, status: "refused", answer, citations: [], inputTokens: 0, outputTokens: 0 };
+          yield { type: "done", messageId: reservation.messageId, sessionId: reservation.sessionId, session: await repository.getSessionSummary?.(admin.id, reservation.sessionId), status: "refused", answer, citations: [], inputTokens: 0, outputTokens: 0 };
           return;
         }
         const projector = new AnswerDeltaProjector();
@@ -195,7 +202,7 @@ export function createQaService(input: {
         let finishReason: string | null = null;
         let usage: { prompt_tokens?: number; completion_tokens?: number } | undefined;
         for await (const chunk of provider.stream({
-          modelId: selectedModel, question: input.question.trim(), wikiPages, sources,
+          modelId: selectedModel, question: input.question.trim(), titleQuestion, wikiPages, sources,
           thinkingMode: reservation.thinkingMode ?? runtime.settings.defaultThinkingMode,
           diagnosticsEnabled: runtime.settings.diagnosticLoggingEnabled,
           timeoutMs: runtime.settings.requestTimeoutSeconds * 1000, signal,
@@ -240,11 +247,13 @@ export function createQaService(input: {
           adminId: admin.id, messageId: reservation.messageId, status, answer, modelId: selectedModel,
           inputTokens, outputTokens, quotaDay: shanghaiDay(), citations: refused ? [] : citations,
           dailySuccessLimit: runtime.settings.dailySuccessLimit, signal,
+          sessionTitle: titleQuestion && !refused ? normalizeQaSessionTitle(parsed.session_title) : undefined,
         });
         settled = true;
         const sourcesChanged = counted === "sources_changed";
         const quotaRefused = status === "succeeded" && counted === false;
         yield { type: "done", messageId: reservation.messageId, sessionId: reservation.sessionId,
+          session: await repository.getSessionSummary?.(admin.id, reservation.sessionId),
           status: quotaRefused || sourcesChanged ? "refused" : status,
           answer: sourcesChanged ? "来源文章已发生变化，请重新提问。" : quotaRefused ? "今日成功回答次数已用完。" : answer,
           citations: quotaRefused || sourcesChanged || refused ? [] : citations, inputTokens, outputTokens };

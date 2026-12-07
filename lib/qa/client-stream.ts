@@ -1,4 +1,17 @@
-import type { QaStreamEvent } from "./sse";
+import type { QaSessionSummary, QaStreamEvent } from "./sse";
+
+function readSessionSummary(value: unknown, sessionId: string): QaSessionSummary | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const item = value as Record<string, unknown>;
+  if (item.id !== sessionId || typeof item.title !== "string" || !item.title.trim()
+    || typeof item.createdAt !== "string" || !Number.isFinite(Date.parse(item.createdAt))
+    || typeof item.updatedAt !== "string" || !Number.isFinite(Date.parse(item.updatedAt))
+    || (item.lastQuestionAt !== null && (typeof item.lastQuestionAt !== "string" || !Number.isFinite(Date.parse(item.lastQuestionAt))))) return undefined;
+  return { id: sessionId, title: item.title, createdAt: item.createdAt, updatedAt: item.updatedAt,
+    lastQuestionAt: item.lastQuestionAt as string | null,
+    ...(item.titleSource === "ai" || item.titleSource === "fallback" || item.titleSource === "legacy" ? { titleSource: item.titleSource } : {}),
+    ...(item.thinkingMode === "enabled" || item.thinkingMode === "disabled" ? { thinkingMode: item.thinkingMode } : {}) };
+}
 
 export class QaClientStreamError extends Error {
   constructor(public readonly code = "STREAM_INTERRUPTED") {
@@ -29,6 +42,10 @@ function parseEvent(name: string, data: string): QaStreamEvent | undefined {
     case "start":
     case "cancelled":
       if (typeof value.sessionId !== "string" || typeof value.messageId !== "string") throw new QaClientStreamError();
+      if (name === "start") {
+        const session = readSessionSummary(value.session, value.sessionId);
+        return { type: name, sessionId: value.sessionId, messageId: value.messageId, ...(session ? { session } : {}) };
+      }
       return { type: name, sessionId: value.sessionId, messageId: value.messageId };
     case "reasoning":
       if (value.state !== "started" && value.state !== "finished") throw new QaClientStreamError();
@@ -52,7 +69,9 @@ function parseEvent(name: string, data: string): QaStreamEvent | undefined {
         return { articleVersionId: citation.articleVersionId as string, slug: citation.slug as string,
           title: citation.title as string, url: citation.url as string, quote: citation.quote as string };
       });
+      const session = readSessionSummary(value.session, value.sessionId);
       return { type: "done", messageId: value.messageId, sessionId: value.sessionId, status: value.status,
+        ...(session ? { session } : {}),
         answer: value.answer, citations, inputTokens: value.inputTokens, outputTokens: value.outputTokens };
     }
     default: return undefined;

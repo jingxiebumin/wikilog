@@ -14,7 +14,7 @@ async function collect(events: AsyncIterable<QaStreamEvent>) {
 }
 function fixture(overrides: Partial<Parameters<typeof createQaService>[0]> = {}) {
   const repository: QaRepository = {
-    getSession: vi.fn(async () => undefined), listSessions: vi.fn(async () => []), deleteSession: vi.fn(async () => undefined),
+    getSessionSummary: vi.fn(async () => undefined), getSession: vi.fn(async () => undefined), listSessions: vi.fn(async () => []), deleteSession: vi.fn(async () => undefined),
     updateThinkingMode: vi.fn(async () => true), waitForTurn: vi.fn(async () => true),
     beginQuestion: vi.fn(async () => ({ allowed: true, messageId: "message", sessionId: "session", thinkingMode: "disabled" as const })),
     searchPublishedSources: vi.fn(async () => [source]), findPublishedSources: vi.fn(async () => [source]), settleQuestion: vi.fn(async () => true),
@@ -62,6 +62,30 @@ describe("streaming admin Q&A service boundaries", () => {
     await collect(service.askStream(admin, { question: "🙂".repeat(2000) }));
     expect(repository.beginQuestion).toHaveBeenCalledWith(expect.objectContaining({ defaultThinkingMode: "enabled", question: "🙂".repeat(2000) }));
     expect(stream).toHaveBeenCalledWith(expect.objectContaining({ thinkingMode: "enabled", timeoutMs: 60_000 }));
+  });
+
+  it("generates a title from the first question and emits the saved summary with the completed answer", async () => {
+    const { service, repository, stream } = fixture();
+    const summary = { id: "session", title: "Redis 向量索引", titleSource: "ai" as const, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-07T00:00:00.000Z", lastQuestionAt: "2026-12-07T00:00:00.000Z" };
+    vi.mocked(repository.beginQuestion).mockResolvedValue({ allowed: true, messageId: "message", sessionId: "session", titleQuestion: "首个问题" });
+    vi.mocked(repository.getSessionSummary!).mockResolvedValueOnce({ ...summary, title: "首个问题", titleSource: "fallback" }).mockResolvedValue(summary);
+    stream.mockImplementationOnce(async function* () {
+      yield { content: JSON.stringify({ ...answer, session_title: "Redis 向量索引" }) };
+      yield { finishReason: "stop", usage: { prompt_tokens: 2, completion_tokens: 3 } };
+    });
+
+    const events = await collect(service.askStream(admin, { question: "请基于文章回答：首个问题", sessionId: "session" }));
+    expect(stream).toHaveBeenCalledWith(expect.objectContaining({ question: "请基于文章回答：首个问题", titleQuestion: "首个问题" }));
+    expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ sessionTitle: "Redis 向量索引" }));
+    expect(events.at(-1)).toMatchObject({ type: "done", session: summary });
+  });
+
+  it("keeps fallback title generation isolated to new session drafts", async () => {
+    const { service, repository, stream } = fixture();
+    vi.mocked(repository.beginQuestion).mockResolvedValue({ allowed: true, messageId: "message", sessionId: "session" });
+    await collect(service.askStream(admin, { question: "后续问题", sessionId: "session" }));
+    expect(stream.mock.calls[0][0].titleQuestion).toBeUndefined();
+    expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ sessionTitle: undefined }));
   });
 
   it("uses Wiki to locate current article evidence and bounds every context before calling the provider", async () => {
