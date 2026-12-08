@@ -11,7 +11,7 @@ const settings = {
   enabled: true, defaultThinkingMode: "disabled" as const, diagnosticLoggingEnabled: true,
   dailySuccessLimit: 5, questionMaxChars: 2000, requestTimeoutSeconds: 60,
   wikiMaxPages: 3, articleFallbackMaxSources: 5, wikiPageMaxChars: 4000, articleExcerptMaxChars: 1600,
-  articleFullTextMaxChars: 12000, articleTotalContextMaxChars: 24000, inputContextMaxTokens: 28000,
+  articleFullTextMaxChars: 12000, articleTotalContextMaxChars: 24000, inputContextMaxTokens: 28000, historyMaxTurns: 6, historyMaxChars: 8000,
   defaultModelId: "deepseek-chat", models: ["deepseek-chat", "deepseek-reasoner"],
   apiKeyConfigured: true, modelAllowlistValid: true, dataPolicyVerified: false, databaseAvailable: true,
   available: false, disabledReason: "DeepSeek 数据政策尚未核验。",
@@ -90,16 +90,17 @@ describe("系统设置基本设置", () => {
     show();
     fireEvent.click(screen.getByRole("tab", { name: "AI 问答设置" }));
     expect((screen.getByRole("checkbox", { name: "数据库问答开关" }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.getAllByRole("spinbutton")).toHaveLength(10);
+    expect(screen.getAllByRole("spinbutton")).toHaveLength(12);
     expect(screen.queryByLabelText("回答最大字符数")).toBeNull();
     expect(screen.getByRole("spinbutton", { name: "输入估算 token 上限" })).toBeTruthy();
+    expect(screen.getByRole("spinbutton", { name: "历史问答轮数上限" })).toBeTruthy();
     expect(screen.getByText(/回答没有固定业务字符上限/).textContent).toContain("供应商输出预算和上下文窗口仍有自然限制");
     expect((screen.getByRole("spinbutton", { name: "问题最大字符数" }) as HTMLInputElement).max).toBe("10000");
     fireEvent.change(screen.getByRole("spinbutton", { name: "每日成功回答上限" }), { target: { value: "7" } });
     fireEvent.click(screen.getByRole("button", { name: "保存 AI 问答设置" }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("AI 问答配置已保存。"));
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
-    expect(body).toEqual({ enabled: "true", defaultModelId: "deepseek-chat", dailySuccessLimit: "7", questionMaxChars: "2000", requestTimeoutSeconds: "60", wikiMaxPages: "3", articleFallbackMaxSources: "5", wikiPageMaxChars: "4000", articleExcerptMaxChars: "1600", articleFullTextMaxChars: "12000", articleTotalContextMaxChars: "24000", inputContextMaxTokens: "28000" });
+    expect(body).toEqual({ enabled: "true", defaultModelId: "deepseek-chat", dailySuccessLimit: "7", questionMaxChars: "2000", requestTimeoutSeconds: "60", wikiMaxPages: "3", articleFallbackMaxSources: "5", wikiPageMaxChars: "4000", articleExcerptMaxChars: "1600", articleFullTextMaxChars: "12000", articleTotalContextMaxChars: "24000", inputContextMaxTokens: "28000", historyMaxTurns: "6", historyMaxChars: "8000" });
   });
 
   it("重置后基本设置同步回到安全默认值", async () => {

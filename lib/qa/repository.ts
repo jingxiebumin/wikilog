@@ -170,6 +170,36 @@ export const qaRepository: QaRepository = {
     return summary ? { ...summary, messages: await messagesForSession(summary.id) } : undefined;
   },
 
+  async getRecentSuccessfulMessages(adminId, sessionId, beforeSequence, limit) {
+    await expireStaleQuestionsForAdmin(adminId);
+    const bounded = Math.max(1, Math.min(Math.floor(limit), 20));
+    const result = await database().query<MessageRow>(`
+      SELECT id, question, answer, status, model_id, input_tokens, output_tokens, thinking_mode, created_at, submission_sequence
+      FROM (
+        SELECT m.id, m.question, m.answer, m.status, m.model_id, m.input_tokens, m.output_tokens, m.thinking_mode, m.created_at, m.submission_sequence
+        FROM qa_messages m
+        JOIN qa_sessions s ON s.id = m.session_id AND s.admin_id = m.admin_id AND s.del_flag = false
+        WHERE m.admin_id = $1 AND m.session_id = $2 AND s.id = $2
+          AND m.submission_sequence < $3 AND m.status = 'succeeded' AND m.del_flag = false
+        ORDER BY m.submission_sequence DESC
+        LIMIT $4
+      ) recent
+      ORDER BY submission_sequence
+    `, [adminId, sessionId, beforeSequence, bounded]);
+    return Promise.all(result.rows.map(async (row) => ({
+      id: row.id,
+      question: row.question,
+      answer: row.answer,
+      status: row.status,
+      modelId: row.model_id,
+      inputTokens: row.input_tokens,
+      outputTokens: row.output_tokens,
+      thinkingMode: row.thinking_mode,
+      citations: await citationsForMessage(row.id),
+      createdAt: row.created_at.toISOString(),
+    })));
+  },
+
   async listSessions(adminId) {
     const result = await database().query<SessionRow>(`
       SELECT ${sessionColumns} FROM qa_sessions s
@@ -202,6 +232,29 @@ export const qaRepository: QaRepository = {
 
   async findPublishedSources(articleVersionIds, query, limit, maxCharacters) {
     return findRelevantPublishedSources(query, limit, articleVersionIds, maxCharacters);
+  },
+
+  async findCurrentSourcesForHistory(articleVersionIds, _query, limit) {
+    if (!articleVersionIds.length) return [];
+    const result = await database().query<QueryResultRow & QaSource>(`
+      WITH requested AS (
+        SELECT DISTINCT ON (old.article_id) old.article_id, requested.ordering
+        FROM unnest($1::uuid[]) WITH ORDINALITY requested(id, ordering)
+        JOIN article_versions old ON old.id = requested.id
+        ORDER BY old.article_id, requested.ordering
+      )
+      SELECT current.id AS "articleVersionId", article.public_id AS slug, current.title,
+        '/articles/' || article.public_id AS url, current.content_text AS "contentText"
+      FROM requested
+      JOIN articles article ON article.id = requested.article_id
+      JOIN article_versions current ON current.id = article.current_published_version_id AND current.article_id = article.id
+      JOIN categories category ON category.id = article.category_id AND category.del_flag = false
+      WHERE article.del_flag = false AND article.deleted_at IS NULL AND article.archived_at IS NULL
+        AND current.status = 'published' AND current.del_flag = false
+      ORDER BY requested.ordering
+      LIMIT $2
+    `, [[...new Set(articleVersionIds)], Math.max(1, Math.min(Math.floor(limit), 20))]);
+    return result.rows;
   },
 
   async getScopedSource(adminId, sessionId, maxCharacters = 1600) {

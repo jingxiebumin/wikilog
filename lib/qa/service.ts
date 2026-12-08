@@ -62,14 +62,18 @@ export type QaMessage = {
   createdAt: string;
 };
 
+export type QaConversationTurn = { question: string; answer: string; citations: Array<Pick<QaCitation, "articleVersionId" | "title" | "url" | "quote" | "availability">> };
+
 export type QaRepository = {
   getSessionSummary?(adminId: string, sessionId: string): Promise<Omit<QaSession, "messages"> | undefined>;
   getSession(adminId: string, sessionId: string): Promise<QaSession | undefined>;
+  getRecentSuccessfulMessages?(adminId: string, sessionId: string, beforeSequence: number, limit: number): Promise<QaMessage[]>;
   listSessions(adminId: string): Promise<Omit<QaSession, "messages">[]>;
   deleteSession(adminId: string, sessionId: string): Promise<void>;
   updateThinkingMode(adminId: string, sessionId: string, thinkingMode: QaThinkingMode): Promise<boolean>;
   searchPublishedSources(query: string, limit: number, maxCharacters?: number): Promise<QaSource[]>;
   findPublishedSources(articleVersionIds: string[], query: string, limit: number, maxCharacters?: number): Promise<QaSource[]>;
+  findCurrentSourcesForHistory?(articleVersionIds: string[], query: string, limit: number, maxCharacters?: number): Promise<QaSource[]>;
   waitForTurn(input: { adminId: string; sessionId: string; submissionSequence: number; timeoutMs?: number; signal?: AbortSignal }): Promise<boolean>;
   beginQuestion(input: { adminId: string; sessionId?: string; articleId?: string; question: string; day: string; thinkingMode?: QaThinkingMode; defaultThinkingMode?: QaThinkingMode }): Promise<{ messageId: string; sessionId: string; allowed: boolean; thinkingMode?: QaThinkingMode; waitExpired?: boolean; waitedMs?: number; submissionSequence?: number; titleQuestion?: string }>;
   getScopedSource?(adminId: string, sessionId: string, maxCharacters?: number): Promise<QaSource | undefined>;
@@ -91,7 +95,7 @@ export type QaRepository = {
 };
 
 export type QaProvider = {
-  stream(input: { modelId: string; question: string; titleQuestion?: string; wikiPages: Array<Pick<QaWikiPage, "slug" | "title" | "body">>; sources: QaSource[]; thinkingMode?: QaThinkingMode; diagnosticsEnabled?: boolean; timeoutMs?: number; signal?: AbortSignal }): AsyncIterable<DeepSeekSseChunk>;
+  stream(input: { modelId: string; question: string; titleQuestion?: string; conversationHistory?: QaConversationTurn[]; wikiPages: Array<Pick<QaWikiPage, "slug" | "title" | "body">>; sources: QaSource[]; thinkingMode?: QaThinkingMode; diagnosticsEnabled?: boolean; timeoutMs?: number; signal?: AbortSignal }): AsyncIterable<DeepSeekSseChunk>;
 };
 
 const requireAdmin = (session: Session | undefined): Session => {
@@ -170,6 +174,21 @@ export function createQaService(input: {
     return { sources, wikiPages };
   }
 
+  const isFollowUp = (question: string) => /没理解|不理解|再解释|解释一下|继续说|具体说说|它|这个|上述|前面|刚才|为什么呢|怎么理解/u.test(question);
+  const isVagueReference = (question: string) => /^(?:这篇文章讲了什么|这篇文章说了什么|再解释一下|解释一下|继续说|它呢|这个呢)[？?。！!\s]*$/u.test(question.trim());
+  const boundedHistory = (messages: QaMessage[], settings: QaBusinessSettings) => {
+    const turns = messages.filter((message) => message.status === "succeeded" && typeof message.answer === "string" && message.answer.trim())
+      .slice(-Math.max(1, settings.historyMaxTurns ?? 6))
+      .map((message) => ({ question: message.question, answer: message.answer!, citations: message.citations.map(({ articleVersionId, title, url, quote, availability }) => ({ articleVersionId, title, url, quote, availability })) }));
+    let chars = turns.reduce((sum, turn) => sum + turn.question.length + turn.answer.length + turn.citations.reduce((total, citation) => total + citation.quote.length, 0), 0);
+    const maxChars = settings.historyMaxChars ?? 8000;
+    while (turns.length && chars > maxChars) {
+      const removed = turns.shift()!;
+      chars -= removed.question.length + removed.answer.length + removed.citations.reduce((total, citation) => total + citation.quote.length, 0);
+    }
+    return turns;
+  };
+
   return {
     async listSessions(session: Session | undefined) {
       const admin = requireAdmin(session);
@@ -214,6 +233,22 @@ export function createQaService(input: {
         if (!inOrder) throw Object.assign(new Error("问答队列等待超时。"), { name: "TimeoutError" });
         const titleQuestion = reservation.titleQuestion;
         const scopedSession = await repository.getSessionSummary?.(admin.id, reservation.sessionId);
+        const historyMessages = repository.getRecentSuccessfulMessages
+          ? await repository.getRecentSuccessfulMessages(admin.id, reservation.sessionId, reservation.submissionSequence ?? Number.MAX_SAFE_INTEGER, runtime.settings.historyMaxTurns ?? 6)
+          : (await repository.getSession(admin.id, reservation.sessionId))?.messages ?? [];
+        const conversationHistory = boundedHistory(historyMessages, runtime.settings);
+        const currentTechnicalName = input.question.trim().match(/\b[a-z][a-z0-9._+-]*\b/iu)?.[0];
+        const previousTechnicalNames = conversationHistory.at(-1)?.question.match(/\b[a-z][a-z0-9._+-]*\b/giu) ?? [];
+        const hasNewTechnicalName = Boolean(currentTechnicalName
+          && !previousTechnicalNames.some((name) => name.toLocaleLowerCase("en-US") === currentTechnicalName.toLocaleLowerCase("en-US")));
+        const followUp = !hasNewTechnicalName && (isFollowUp(input.question.trim()) || isVagueReference(input.question.trim()));
+        if (!scopedSession?.articleScope && followUp && !conversationHistory.length) {
+          const answer = "请补充所指文章或主题后再提问。";
+          await repository.settleQuestion({ adminId: admin.id, messageId: reservation.messageId, status: "refused", answer, modelId: selectedModel });
+          settled = true;
+          yield { type: "done", messageId: reservation.messageId, sessionId: reservation.sessionId, session: await repository.getSessionSummary?.(admin.id, reservation.sessionId), status: "refused", answer, citations: [], inputTokens: 0, outputTokens: 0 };
+          return;
+        }
         const scopedSource = scopedSession?.articleScope
           ? await repository.getScopedSource?.(admin.id, reservation.sessionId, 1_000_000)
           : undefined;
@@ -224,7 +259,9 @@ export function createQaService(input: {
           yield { type: "done", messageId: reservation.messageId, sessionId: reservation.sessionId, session: await repository.getSessionSummary?.(admin.id, reservation.sessionId), status: "refused", answer, citations: [], inputTokens: 0, outputTokens: 0 };
           return;
         }
-        const { sources, wikiPages } = scopedSource
+        const retrievalQuestion = !scopedSource && followUp && conversationHistory.length
+          ? conversationHistory.at(-1)!.question : input.question.trim();
+        let { sources, wikiPages } = scopedSource
           ? (() => {
             const evidence = selectArticleEvidence(scopedSource, input.question.trim(), {
               fullTextMaxChars: runtime.settings.articleFullTextMaxChars ?? 12000,
@@ -234,7 +271,36 @@ export function createQaService(input: {
             const segments = evidence.split("\n\n⟦省略的原文片段⟧\n\n");
             return { sources: evidence ? [{ ...scopedSource, contentText: evidence, evidenceSegments: segments }] : [], wikiPages: [] as QaWikiPage[] };
           })()
-          : await retrieveContext(input.question.trim(), runtime.settings);
+          : await retrieveContext(retrievalQuestion, runtime.settings);
+        if (!scopedSource && followUp && conversationHistory.length && repository.findCurrentSourcesForHistory) {
+          const historicalIds = [...new Set(conversationHistory.flatMap((turn) => turn.citations.map((citation) => citation.articleVersionId)))];
+          if (historicalIds.length) {
+            const refreshed = await repository.findCurrentSourcesForHistory(historicalIds, input.question.trim(), runtime.settings.articleFallbackMaxSources);
+            const seen = new Set(sources.map(({ articleVersionId }) => articleVersionId));
+            let remainingChars = Math.max(0, (runtime.settings.articleTotalContextMaxChars ?? 24000)
+              - sources.reduce((sum, source) => sum + source.contentText.length, 0));
+            const refreshedEvidence: QaSource[] = [];
+            for (const source of refreshed.filter(({ articleVersionId }) => !seen.has(articleVersionId))) {
+              if (sources.length + refreshedEvidence.length >= runtime.settings.articleFallbackMaxSources || remainingChars <= 0) break;
+              const evidence = selectArticleEvidence(source, input.question.trim(), {
+                fullTextMaxChars: runtime.settings.articleFullTextMaxChars ?? 12000,
+                excerptMaxChars: runtime.settings.articleExcerptMaxChars,
+                remainingChars,
+              });
+              if (!evidence) continue;
+              refreshedEvidence.push({ ...source, contentText: evidence, evidenceSegments: evidence.split("\n\n⟦省略的原文片段⟧\n\n") });
+              remainingChars -= evidence.length;
+            }
+            sources = [...refreshedEvidence, ...sources.filter(({ articleVersionId }) => !refreshedEvidence.some((item) => item.articleVersionId === articleVersionId))]
+              .slice(0, runtime.settings.articleFallbackMaxSources);
+          }
+        }
+        let history = conversationHistory;
+        const maxInputTokens = Math.max(1000, (runtime.settings.inputContextMaxTokens ?? 28000) - 4000);
+        const estimateContext = () => estimateInputTokens(JSON.stringify({ question: input.question.trim(), history, wikiPages, sources: sources.map(({ title, contentText }) => ({ title, contentText })) })) + 1200;
+        while (history.length && estimateContext() > maxInputTokens) history = history.slice(1);
+        while (wikiPages.length && estimateContext() > maxInputTokens) wikiPages = wikiPages.slice(0, -1);
+        while (sources.length && estimateContext() > maxInputTokens) sources = sources.slice(0, -1);
         signal?.throwIfAborted();
         if (sources.length === 0) {
           const answer = "当前没有可供问答的已发布文章。";
@@ -249,7 +315,7 @@ export function createQaService(input: {
         let finishReason: string | null = null;
         let usage: { prompt_tokens?: number; completion_tokens?: number } | undefined;
         for await (const chunk of provider.stream({
-          modelId: selectedModel, question: input.question.trim(), titleQuestion, wikiPages, sources,
+          modelId: selectedModel, question: input.question.trim(), titleQuestion, conversationHistory: history, wikiPages, sources,
           thinkingMode: reservation.thinkingMode ?? runtime.settings.defaultThinkingMode,
           diagnosticsEnabled: runtime.settings.diagnosticLoggingEnabled,
           timeoutMs: runtime.settings.requestTimeoutSeconds * 1000, signal,

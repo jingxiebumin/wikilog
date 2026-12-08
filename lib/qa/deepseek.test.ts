@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deepSeekProvider } from "./deepseek";
 
-const input = { diagnosticsEnabled: true, modelId: "deepseek-chat", question: "事务有什么特性？", wikiPages: [{ slug: "db", title: "数据库", body: "事务组织操作。" }], sources: [{ articleVersionId: "version-id", slug: "db", title: "数据库", url: "/articles/db", contentText: "事务具备原子性。" }] };
+const input = { diagnosticsEnabled: true, modelId: "deepseek-chat", question: "没理解，再解释一下", conversationHistory: [{ question: "这篇文章讲了什么？", answer: "它介绍事务的原子性。", citations: [{ articleVersionId: "old-version", title: "数据库", url: "/articles/db", quote: "旧版本引用", availability: "changed" as const }] }], wikiPages: [{ slug: "db", title: "数据库", body: "事务组织操作。" }], sources: [{ articleVersionId: "version-id", slug: "db", title: "数据库", url: "/articles/db", contentText: "事务具备原子性。" }] };
 const answer = { answer: "事务具备原子性。", refused: false, evidence_supported: true, citations: [{ sourceId: "version-id", quote: "事务具备原子性。" }] };
 function response(content: string, finishReason = "stop", reasoning = "") {
   return new Response([
@@ -44,6 +44,12 @@ describe("DeepSeek provider SSE protocol", () => {
     expect(body).toMatchObject({ stream: true, stream_options: { include_usage: true }, response_format: { type: "json_object" }, thinking: { type: thinkingMode ?? "disabled" } });
     expect(body).not.toHaveProperty("max_tokens");
     expect(body.messages[1].content).toContain("事务具备原子性");
+    expect(body.messages[0].content).toContain("只帮助理解指代与问题背景，不是事实证据");
+    expect(JSON.parse(body.messages[1].content)).toMatchObject({
+      question: "没理解，再解释一下",
+      conversationHistory: [{ question: "这篇文章讲了什么？", answer: "它介绍事务的原子性。", citations: [{ quote: "旧版本引用", availability: "changed" }] }],
+      sources: [{ id: "version-id", text: "事务具备原子性。" }],
+    });
   });
 
   it("sanitizes network failures and does not retry", async () => {

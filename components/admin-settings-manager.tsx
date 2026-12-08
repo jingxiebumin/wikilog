@@ -40,6 +40,8 @@ type QaSettings = {
   articleFullTextMaxChars: number;
   articleTotalContextMaxChars: number;
   inputContextMaxTokens: number;
+  historyMaxTurns: number;
+  historyMaxChars: number;
   defaultModelId: string;
   models: string[];
   apiKeyConfigured: boolean;
@@ -134,7 +136,7 @@ export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { i
     try {
       const form = new FormData(event.currentTarget);
       const body: Record<string, string> = { enabled: form.get("enabled") === "on" ? "true" : "false", defaultModelId: String(form.get("defaultModelId") ?? "") };
-      for (const name of ["dailySuccessLimit", "questionMaxChars", "requestTimeoutSeconds", "wikiMaxPages", "articleFallbackMaxSources", "wikiPageMaxChars", "articleExcerptMaxChars", "articleFullTextMaxChars", "articleTotalContextMaxChars", "inputContextMaxTokens"]) {
+      for (const name of ["dailySuccessLimit", "questionMaxChars", "requestTimeoutSeconds", "wikiMaxPages", "articleFallbackMaxSources", "wikiPageMaxChars", "articleExcerptMaxChars", "articleFullTextMaxChars", "articleTotalContextMaxChars", "inputContextMaxTokens", "historyMaxTurns", "historyMaxChars"]) {
         body[name] = String(form.get(name) ?? "");
       }
       setQaSettings(await requestJson<QaSettings>("/api/admin/qa/settings", "PATCH", body));
@@ -241,7 +243,7 @@ export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { i
       {selectedTab === "qa" ? <section aria-labelledby="qa-settings-title" className="mt-8">
         <div className="mb-4 flex items-start justify-between gap-4"><div><h2 className="text-lg font-semibold" id="qa-settings-title">AI 问答设置</h2><p className="form-help">数据库开关只控制业务配置；问答最终可用状态还需要部署安全门槛全部满足。</p></div><span className={`rounded-full px-2.5 py-1 text-xs ${qaSettings.available ? "bg-emerald-100 text-emerald-800" : "bg-zinc-100 text-zinc-600"}`}>{qaSettings.available ? "最终可用" : "安全关闭"}</span></div>
         <p className="form-help mb-4">回答没有固定业务字符上限，但供应商输出预算和上下文窗口仍有自然限制；生成中断或结果不完整时不会计为成功回答。</p>
-        <p className="form-help mb-4">短文可在单篇上限内发送全文；长文按相关段落选取，每段受段落上限约束。所有文章原文共享总字符上限，输入估算上限会预留 4,000 token 给输出。重置恢复为 12,000 / 24,000 字符及 28,000 token。</p>
+        <p className="form-help mb-4">短文可在单篇上限内发送全文；长文按相关段落选取，每段受段落上限约束。所有文章原文共享总字符上限；最近成功问答仅用于理解指代，历史与文章、Wiki 共用输入估算预算。输入估算上限会预留 4,000 token 给输出。</p>
         <form key={JSON.stringify(qaSettings)} className="grid gap-4 md:grid-cols-2" onSubmit={saveQa}>
           <label className="form-field md:col-span-2"><span className={FORM_LABEL_CLASS}><input defaultChecked={qaSettings.enabled} name="enabled" type="checkbox" /> 数据库问答开关</span></label>
           {[
@@ -249,6 +251,7 @@ export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { i
             ["requestTimeoutSeconds", "请求超时（秒）"], ["wikiMaxPages", "Wiki 最大检索页数"], ["articleFallbackMaxSources", "文章兜底最大来源数"],
             ["wikiPageMaxChars", "Wiki 页面最大送模字符数"], ["articleExcerptMaxChars", "文章段落最大字符数"],
             ["articleFullTextMaxChars", "单篇文章全文上限"], ["articleTotalContextMaxChars", "文章原文总字符上限"], ["inputContextMaxTokens", "输入估算 token 上限"],
+            ["historyMaxTurns", "历史问答轮数上限"], ["historyMaxChars", "历史内容字符上限"],
           ].map(([name, label]) => <label className="form-field" key={name}><span className={FORM_LABEL_CLASS}>{label}</span><input className={FORM_CONTROL_CLASS} defaultValue={qaSettings[name as keyof QaSettings] as number} min={QA_SETTINGS_LIMITS[name as keyof typeof QA_SETTINGS_LIMITS][0]} max={QA_SETTINGS_LIMITS[name as keyof typeof QA_SETTINGS_LIMITS][1]} step={1} name={name} required type="number" /></label>)}
           <label className="form-field md:col-span-2"><span className={FORM_LABEL_CLASS}>默认模型</span><select className={FORM_CONTROL_CLASS} defaultValue={qaSettings.defaultModelId} name="defaultModelId" required>{qaSettings.models.map((model) => <option key={model} value={model}>{model}</option>)}{qaSettings.models.length === 0 ? <option value={qaSettings.defaultModelId}>{qaSettings.defaultModelId}</option> : null}</select></label>
           <div className="md:col-span-2 flex flex-wrap gap-3"><Button disabled={qaBusy || !qaSettings.databaseAvailable} type="submit">{qaBusy ? "保存中…" : "保存 AI 问答设置"}</Button><Button disabled={qaBusy || !qaSettings.databaseAvailable} onClick={() => setQaResetOpen(true)} type="button" variant="neutral">重置为安全默认值</Button></div>

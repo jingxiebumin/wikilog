@@ -17,7 +17,7 @@ function fixture(overrides: Partial<Parameters<typeof createQaService>[0]> = {})
     getSessionSummary: vi.fn(async () => undefined), getSession: vi.fn(async () => undefined), listSessions: vi.fn(async () => []), deleteSession: vi.fn(async () => undefined),
     updateThinkingMode: vi.fn(async () => true), waitForTurn: vi.fn(async () => true),
     beginQuestion: vi.fn(async () => ({ allowed: true, messageId: "message", sessionId: "session", thinkingMode: "disabled" as const })),
-    getScopedSource: vi.fn(async () => undefined), clearArticleScope: vi.fn(async () => true),
+    getScopedSource: vi.fn(async () => undefined), findCurrentSourcesForHistory: vi.fn(async () => [source]), clearArticleScope: vi.fn(async () => true),
     searchPublishedSources: vi.fn(async () => [source]), findPublishedSources: vi.fn(async () => [source]), settleQuestion: vi.fn(async () => true),
   };
   const stream = vi.fn<QaProvider["stream"]>(async function* () {
@@ -105,6 +105,74 @@ describe("streaming admin Q&A service boundaries", () => {
     expect(wikiSearch).not.toHaveBeenCalled();
     expect(repository.searchPublishedSources).not.toHaveBeenCalled();
     expect(repository.findPublishedSources).not.toHaveBeenCalled();
+  });
+
+  it("uses the first article question and successful exchange to explain an ambiguous follow-up with refreshed evidence", async () => {
+    const { service, repository, stream, wikiSearch } = fixture();
+    vi.mocked(repository.getSession!).mockResolvedValue({
+      id: "session", title: "数据库事务", createdAt: "2026-12-07", updatedAt: "2026-12-07",
+      messages: [{ id: "first", question: "这篇文章讲了什么？", answer: "它介绍事务的一致性保证。", status: "succeeded", modelId: "deepseek-chat", inputTokens: 10, outputTokens: 5, citations: [{ id: "c", articleVersionId: "old-version", slug: "article", title: "文章", url: "/articles/article", quote: "旧版本引用", availability: "changed" }], createdAt: "2026-12-07" }],
+    });
+    vi.mocked(repository.searchPublishedSources).mockResolvedValue([]);
+    vi.mocked(repository.findCurrentSourcesForHistory!).mockResolvedValue([{ ...source, articleVersionId: "new-version", contentText: "当前版本：数据库事务保证状态变更的一致性。" }]);
+    stream.mockImplementation(async function* () {
+      yield { content: JSON.stringify({ ...answer, citations: [{ sourceId: "new-version", quote: "当前版本：数据库事务保证状态变更的一致性。" }] }) };
+      yield { finishReason: "stop", usage: { prompt_tokens: 2, completion_tokens: 3 } };
+    });
+    const events = await collect(service.askStream(admin, { sessionId: "session", question: "没理解，再解释一下" }));
+    expect(events.at(-1)).toMatchObject({ type: "done", status: "succeeded" });
+    expect(stream.mock.calls[0][0]).toMatchObject({
+      question: "没理解，再解释一下",
+      conversationHistory: [{ question: "这篇文章讲了什么？", answer: "它介绍事务的一致性保证。" }],
+      sources: [{ articleVersionId: "new-version", contentText: "当前版本：数据库事务保证状态变更的一致性。" }],
+    });
+    expect(repository.findCurrentSourcesForHistory).toHaveBeenCalledWith(["old-version"], "没理解，再解释一下", 5);
+    expect(wikiSearch).toHaveBeenCalledWith("这篇文章讲了什么？", 3);
+  });
+
+  it("lets an explicit new topic replace the prior topic when retrieving evidence", async () => {
+    const { service, repository, stream, wikiSearch } = fixture();
+    vi.mocked(repository.getSession!).mockResolvedValue({
+      id: "session", title: "Redis", createdAt: "2026-12-07", updatedAt: "2026-12-07",
+      messages: [{ id: "first", question: "Redis 是什么？", answer: "Redis 是内存数据库。", status: "succeeded", modelId: "deepseek-chat", inputTokens: 10, outputTokens: 5, citations: [{ id: "c", articleVersionId: "redis-v", slug: "redis", title: "Redis", url: "/articles/redis", quote: "Redis 原文" }], createdAt: "2026-12-07" }],
+    });
+    vi.mocked(repository.findCurrentSourcesForHistory!).mockResolvedValue([{ ...source, articleVersionId: "redis-v", contentText: "Redis 原文" }]);
+    wikiSearch.mockResolvedValue([{ slug: "docker", title: "Docker", body: "容器", sources: [{ articleVersionId: "docker-v" }] }]);
+    vi.mocked(repository.findPublishedSources).mockResolvedValue([{ ...source, articleVersionId: "docker-v", contentText: "Docker 原文" }]);
+    await collect(service.askStream(admin, { sessionId: "session", question: "Docker 再解释一下" }));
+    expect(wikiSearch).toHaveBeenCalledWith("Docker 再解释一下", 3);
+    expect(repository.findCurrentSourcesForHistory).not.toHaveBeenCalled();
+    expect(stream.mock.calls[0][0].sources.map(({ articleVersionId }) => articleVersionId)).toEqual(["docker-v"]);
+    expect(stream.mock.calls[0][0].conversationHistory).toHaveLength(1);
+  });
+
+  it.each(["再解释一下", "这篇文章讲了什么？"])("does not use failed history and asks for a topic for %s without a successful turn", async (question) => {
+    const { service, repository, stream, wikiSearch } = fixture();
+    vi.mocked(repository.getSession!).mockResolvedValue({ id: "session", title: "空会话", createdAt: "2026-12-07", updatedAt: "2026-12-07", messages: [
+      { id: "failed", question: "Redis 是什么？", answer: "失败答案", status: "failed", modelId: "deepseek-chat", inputTokens: null, outputTokens: null, citations: [], createdAt: "2026-12-07" },
+    ] });
+    const events = await collect(service.askStream(admin, { sessionId: "session", question }));
+    expect(events.at(-1)).toMatchObject({ type: "done", status: "refused", answer: expect.stringContaining("请补充") });
+    expect(stream).not.toHaveBeenCalled();
+    expect(wikiSearch).not.toHaveBeenCalled();
+  });
+
+  it("waits for its turn before reading history and keeps the history within configured limits", async () => {
+    const settings = { ...QA_SETTINGS_DEFAULTS, enabled: true, historyMaxTurns: 1, historyMaxChars: 100, inputContextMaxTokens: 8000 };
+    const { service, repository, stream } = fixture({ settings });
+    const order: string[] = [];
+    vi.mocked(repository.waitForTurn).mockImplementation(async () => { order.push("wait"); return true; });
+    vi.mocked(repository.getSession!).mockImplementation(async () => {
+      order.push("history");
+      return { id: "session", title: "Redis", createdAt: "2026-12-07", updatedAt: "2026-12-07", messages: [
+        { id: "one", question: "旧问题", answer: "旧回答", status: "succeeded", modelId: "deepseek-chat", inputTokens: 1, outputTokens: 1, citations: [], createdAt: "2026-12-07" },
+        { id: "two", question: "Redis 是什么？", answer: "Redis 是内存数据库。", status: "succeeded", modelId: "deepseek-chat", inputTokens: 1, outputTokens: 1, citations: [], createdAt: "2026-12-07" },
+      ] };
+    });
+    await collect(service.askStream(admin, { sessionId: "session", question: "再解释一下" }));
+    expect(order).toEqual(["wait", "history"]);
+    expect(stream.mock.calls[0][0].conversationHistory).toHaveLength(1);
+    expect(JSON.stringify(stream.mock.calls[0][0].conversationHistory).length).toBeLessThanOrEqual(100);
   });
 
   it("refuses an unavailable bound article with an explicit switch suggestion and no topic fallback", async () => {

@@ -22,6 +22,8 @@ export const QA_SETTINGS_DEFAULTS = {
   articleFullTextMaxChars: 12000,
   articleTotalContextMaxChars: 24000,
   inputContextMaxTokens: 28000,
+  historyMaxTurns: 6,
+  historyMaxChars: 8000,
   defaultModelId: "deepseek-chat",
 };
 
@@ -39,6 +41,8 @@ export type QaBusinessSettings = {
   articleFullTextMaxChars: number;
   articleTotalContextMaxChars: number;
   inputContextMaxTokens: number;
+  historyMaxTurns: number;
+  historyMaxChars: number;
   defaultModelId: string;
   updatedAt?: string;
   updatedBy?: string | null;
@@ -120,6 +124,8 @@ export function toQaBusinessSettings(row: QaSettingsRow): QaBusinessSettings {
     articleFullTextMaxChars: row.articleFullTextMaxChars,
     articleTotalContextMaxChars: row.articleTotalContextMaxChars,
     inputContextMaxTokens: row.inputContextMaxTokens,
+    historyMaxTurns: row.historyMaxTurns ?? 6,
+    historyMaxChars: row.historyMaxChars ?? 8000,
     defaultModelId: row.defaultModelId,
     updatedAt: row.updatedAt,
     updatedBy: row.updatedBy,

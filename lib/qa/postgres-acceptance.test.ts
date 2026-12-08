@@ -101,4 +101,45 @@ describe.skipIf(!process.env.QA_TEST_DATABASE_URL)("native PostgreSQL Q&A accept
     expect((await pool.query("SELECT status FROM qa_messages WHERE id = $1", [question.messageId])).rows).toEqual([{ status: "failed" }]);
     expect((await pool.query("SELECT * FROM qa_daily_quotas WHERE admin_id = $1", [admin.id])).rows).toEqual([]);
   });
+
+  it("serves ordered same-session follow-ups through the real repository with only the current published article as evidence", async () => {
+    const { admin, article, version } = await fixture();
+    const calls: Array<{ question: string; history: unknown[]; sources: Array<{ articleVersionId: string; contentText: string }> }> = [];
+    let unblockFirst: () => void = () => {};
+    let providerStarted: () => void = () => {};
+    const firstGate = new Promise<void>((resolve) => { unblockFirst = resolve; });
+    const firstEntered = new Promise<void>((resolve) => { providerStarted = resolve; });
+    const service = createQaService({ repository: qaRepository, enabled: true, wikiSearch: async () => [], settings: { ...QA_SETTINGS_DEFAULTS, enabled: true, diagnosticLoggingEnabled: false }, provider: {
+      async *stream({ question, conversationHistory = [], sources }) {
+        calls.push({ question, history: conversationHistory, sources });
+        if (calls.length === 1) { providerStarted(); await firstGate; }
+        const source = sources[0];
+        yield { content: JSON.stringify({ answer: "原文说明事务保证状态变化。", refused: false, evidence_supported: true, citations: [{ sourceId: source.articleVersionId, quote: source.contentText }] }) };
+        yield { finishReason: "stop", usage: { prompt_tokens: 30, completion_tokens: 12 } };
+      },
+    } });
+
+    const first = service.askStream(admin, { question: "事务有什么特性？" })[Symbol.asyncIterator]();
+    const start = await first.next();
+    expect(start.value).toMatchObject({ type: "start" });
+    let firstFinished = false;
+    const drainFirst = (async () => { while (!(await first.next()).done) { /* drain */ } firstFinished = true; })();
+    await firstEntered;
+    const sessionId = (start.value as { sessionId: string }).sessionId;
+    const secondResult = collect(service.askStream(admin, { sessionId, question: "没理解，再解释一下" }));
+
+    const changedVersion = (await pool.query<{ id: string }>("INSERT INTO article_versions (article_id, version_number, status, title, summary, content_text, cover, read_minutes, published_at) VALUES ($1, 2, 'published', '事务', '更新', '事务采用原子提交来保证状态变化。', 'content', 1, now()) RETURNING id", [article])).rows[0].id;
+    await pool.query("UPDATE articles SET current_published_version_id = $2 WHERE id = $1", [article, changedVersion]);
+    unblockFirst();
+    await drainFirst;
+    expect(firstFinished).toBe(true);
+    expect(await secondResult).toMatchObject({ type: "done", status: "succeeded" });
+    expect(calls).toHaveLength(2);
+    expect(calls[1].history).toMatchObject([{ question: "事务有什么特性？" }]);
+    expect(calls[1].sources).toEqual([expect.objectContaining({ articleVersionId: changedVersion, contentText: "事务采用原子提交来保证状态变化。" })]);
+    await expect(collect(service.askStream({ ...admin, id: randomUUID() }, { sessionId, question: "再解释一下" }))).rejects.toBeDefined();
+    expect(calls).toHaveLength(2);
+    expect((await pool.query("SELECT id FROM qa_messages WHERE admin_id = $1 AND session_id = $2 ORDER BY submission_sequence", [admin.id, sessionId])).rows).toHaveLength(2);
+    expect(version).not.toBe(changedVersion);
+  }, 20_000);
 });

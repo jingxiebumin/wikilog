@@ -638,6 +638,39 @@ describe("Q&A repository", () => {
     expect(sentSources).toMatchObject([{ articleVersionId: version.rows[0].id, contentText: body }]);
   });
 
+  it("uses only prior successful turns and refreshes their cited article before a real service-to-provider follow-up", async () => {
+    const sessionId = await createSession();
+    const calls: Array<{ question: string; conversationHistory: Array<{ question: string; answer: string }>; sources: Array<{ articleVersionId: string; contentText: string }> }> = [];
+    const service = createQaService({ repository: qaRepository, enabled: true, wikiSearch: async () => [], modelId: "test-model", provider: {
+      async *stream({ question, conversationHistory = [], sources }) {
+        calls.push({ question, conversationHistory, sources });
+        yield { content: JSON.stringify({ answer: "本轮原文说明事务状态变化。", refused: false, evidence_supported: true, citations: [{ sourceId: sources[0].articleVersionId, quote: sources[0].contentText }] }) };
+        yield { finishReason: "stop", usage: { prompt_tokens: 18, completion_tokens: 5 } };
+      },
+    } });
+    const admin = { id: adminId, email: "admin@example.test", displayName: "Admin", role: "admin" as const, status: "active" as const, passwordResetRequired: false, sessionId: "auth-session", expiresAt: new Date() };
+    await expect(collect(service.askStream(admin, { sessionId, question: "事务保证什么？" }))).resolves.toMatchObject({ status: "succeeded" });
+    const failed = await qaRepository.beginQuestion({ adminId, sessionId, question: "失败轮次", day: "2026-11-15" });
+    await qaRepository.settleQuestion({ adminId, messageId: failed.messageId, status: "failed" });
+
+    const article = await database.query<{ id: string }>("SELECT article_id AS id FROM article_versions WHERE id = $1", [articleVersionId]);
+    const updatedText = "事务采用原子提交来保证状态变化一致。";
+    const updatedVersion = await database.query<{ id: string }>(`
+      INSERT INTO article_versions (article_id, version_number, status, title, summary, content_text, cover, read_minutes, published_at, created_by, updated_by)
+      VALUES ($1, 2, 'published', 'Article', 'Updated', $2, 'content', 1, '2026-11-16', $3, $3) RETURNING id
+    `, [article.rows[0].id, updatedText, adminId]);
+    await database.query("UPDATE articles SET current_published_version_id = $2 WHERE id = $1", [article.rows[0].id, updatedVersion.rows[0].id]);
+
+    await expect(collect(service.askStream(admin, { sessionId, question: "没理解，再解释一下" }))).resolves.toMatchObject({ status: "succeeded" });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toMatchObject({
+      conversationHistory: [{ question: "事务保证什么？", answer: "本轮原文说明事务状态变化。" }],
+      sources: [{ articleVersionId: updatedVersion.rows[0].id, contentText: updatedText }],
+    });
+    await expect(collect(service.askStream({ ...admin, id: "other-admin" }, { sessionId, question: "再解释一下" }))).rejects.toBeDefined();
+    expect(calls).toHaveLength(2);
+  });
+
   it("allows a valid linked article into a Wiki topic answer without a literal question match", async () => {
     const sessionId = await createSession();
     let sentSources: Array<{ articleVersionId: string; contentText: string }> = [];

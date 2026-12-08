@@ -76,6 +76,7 @@ describe("AI Q&A settings", () => {
       { questionMaxChars: 10001 }, { requestTimeoutSeconds: 301 }, { wikiMaxPages: 21 },
       { articleFallbackMaxSources: 0 }, { wikiPageMaxChars: 20001 }, { articleExcerptMaxChars: 10001 },
       { articleFullTextMaxChars: 999 }, { articleTotalContextMaxChars: 60001 }, { inputContextMaxTokens: 7999 },
+      { historyMaxTurns: 0 }, { historyMaxTurns: 21 }, { historyMaxChars: 999 }, { historyMaxChars: 30001 },
       { dailySuccessLimit: 1.5 }, { questionMaxChars: [2000] }, { requestTimeoutSeconds: "" },
       { defaultModelId: "arbitrary-model" }, { defaultModelId: {} }, { reset: 1 },
       { reset: true, enabled: true }, { apiKey: "secret" }, { answerMaxChars: 800 }, { max_tokens: 1024 },
@@ -117,7 +118,7 @@ describe("AI Q&A settings", () => {
     // Settings remain operable when the deployment gates disable Q&A; reset picks an allowed model.
     const { getAdminQaSettingsView, updateQaSettings, resetQaSettings } = await import("./settings");
     const session = { id: "00000000-0000-4000-8000-000000000001", role: "admin", status: "active", passwordResetRequired: false } as import("@/lib/auth/types").Session;
-    expect(await resetQaSettings(session)).toMatchObject({ defaultModelId: "deepseek-reasoner", enabled: false, articleFullTextMaxChars: 12000, articleTotalContextMaxChars: 24000, inputContextMaxTokens: 28000 });
+    expect(await resetQaSettings(session)).toMatchObject({ defaultModelId: "deepseek-reasoner", enabled: false, articleFullTextMaxChars: 12000, articleTotalContextMaxChars: 24000, inputContextMaxTokens: 28000, historyMaxTurns: 6, historyMaxChars: 8000 });
     for (const badSession of [undefined, { ...session, role: "reader" }, { ...session, status: "disabled" }, { ...session, passwordResetRequired: true }]) {
       await expect(getAdminQaSettingsView(badSession as never)).rejects.toMatchObject({ code: badSession ? "FORBIDDEN" : "UNAUTHENTICATED" });
       await expect(updateQaSettings(badSession as never, { enabled: true })).rejects.toBeDefined();

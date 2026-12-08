@@ -10,4 +10,6 @@ export const QA_SETTINGS_LIMITS = {
   articleFullTextMaxChars: [1000, 20000],
   articleTotalContextMaxChars: [1000, 60000],
   inputContextMaxTokens: [8000, 64000],
+  historyMaxTurns: [1, 20],
+  historyMaxChars: [1000, 30000],
 } as const;
