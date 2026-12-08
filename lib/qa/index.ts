@@ -27,6 +27,7 @@ export const getAdminQaSession = service.getSession;
 export const deleteAdminQaSession = service.deleteSession;
 export const askAdminQaQuestionStream = service.askStream;
 export const updateAdminQaThinkingMode = service.updateThinkingMode;
+export const clearAdminQaArticleScope = service.clearArticleScope;
 
 export async function getAdminQaSettings(session: Session) {
   const view = await getAdminQaSettingsView(session);

@@ -38,7 +38,14 @@ export type QaSession = {
   createdAt: string;
   updatedAt: string;
   thinkingMode?: QaThinkingMode;
+  articleScope?: QaArticleScope;
   messages: QaMessage[];
+};
+
+export type QaArticleScope = {
+  articleId: string;
+  title: string;
+  available: boolean;
 };
 
 export type QaMessage = {
@@ -63,7 +70,9 @@ export type QaRepository = {
   searchPublishedSources(query: string, limit: number, maxCharacters?: number): Promise<QaSource[]>;
   findPublishedSources(articleVersionIds: string[], query: string, limit: number, maxCharacters?: number): Promise<QaSource[]>;
   waitForTurn(input: { adminId: string; sessionId: string; submissionSequence: number; timeoutMs?: number; signal?: AbortSignal }): Promise<boolean>;
-  beginQuestion(input: { adminId: string; sessionId?: string; question: string; day: string; thinkingMode?: QaThinkingMode; defaultThinkingMode?: QaThinkingMode }): Promise<{ messageId: string; sessionId: string; allowed: boolean; thinkingMode?: QaThinkingMode; waitExpired?: boolean; waitedMs?: number; submissionSequence?: number; titleQuestion?: string }>;
+  beginQuestion(input: { adminId: string; sessionId?: string; articleId?: string; question: string; day: string; thinkingMode?: QaThinkingMode; defaultThinkingMode?: QaThinkingMode }): Promise<{ messageId: string; sessionId: string; allowed: boolean; thinkingMode?: QaThinkingMode; waitExpired?: boolean; waitedMs?: number; submissionSequence?: number; titleQuestion?: string }>;
+  getScopedSource?(adminId: string, sessionId: string, maxCharacters?: number): Promise<QaSource | undefined>;
+  clearArticleScope?(adminId: string, sessionId: string): Promise<boolean>;
   settleQuestion(input: {
     adminId: string;
     messageId: string;
@@ -152,7 +161,7 @@ export function createQaService(input: {
       return repository.listSessions(admin.id);
     },
 
-    async *askStream(session: Session | undefined, input: { sessionId?: string; question: string; modelId?: string; thinkingMode?: QaThinkingMode }, signal?: AbortSignal): AsyncGenerator<QaStreamEvent> {
+    async *askStream(session: Session | undefined, input: { sessionId?: string; articleId?: string; question: string; modelId?: string; thinkingMode?: QaThinkingMode }, signal?: AbortSignal): AsyncGenerator<QaStreamEvent> {
       const admin = requireAdmin(session);
       const runtime = await resolveRuntime();
       requireEnabled(runtime.available);
@@ -164,7 +173,7 @@ export function createQaService(input: {
       if (input.thinkingMode !== undefined && !QA_THINKING_MODES.includes(input.thinkingMode)) throw new AuthError("INVALID_INPUT", "思考模式无效。");
       signal?.throwIfAborted();
       const reservation = await repository.beginQuestion({
-        adminId: admin.id, sessionId: input.sessionId, question: input.question.trim(), day: shanghaiDay(),
+        adminId: admin.id, sessionId: input.sessionId, articleId: input.articleId, question: input.question.trim(), day: shanghaiDay(),
         thinkingMode: input.thinkingMode, defaultThinkingMode: runtime.settings.defaultThinkingMode,
       });
       if (!reservation.allowed) throw new AuthError(reservation.waitExpired ? "MODEL_UNAVAILABLE" : "RATE_LIMITED", "问答暂时无法提交，请稍后重试。");
@@ -187,7 +196,20 @@ export function createQaService(input: {
         signal?.throwIfAborted();
         if (!inOrder) throw Object.assign(new Error("问答队列等待超时。"), { name: "TimeoutError" });
         const titleQuestion = reservation.titleQuestion;
-        const { sources, wikiPages } = await retrieveContext(input.question.trim(), runtime.settings);
+        const scopedSession = await repository.getSessionSummary?.(admin.id, reservation.sessionId);
+        const scopedSource = scopedSession?.articleScope
+          ? await repository.getScopedSource?.(admin.id, reservation.sessionId, runtime.settings.articleExcerptMaxChars)
+          : undefined;
+        if (scopedSession?.articleScope && !scopedSource) {
+          const answer = `当前范围文章《${scopedSession.articleScope.title}》已下架或删除，来源不可用。请切换为主题问答后重新提问。`;
+          await repository.settleQuestion({ adminId: admin.id, messageId: reservation.messageId, status: "refused", answer, modelId: selectedModel });
+          settled = true;
+          yield { type: "done", messageId: reservation.messageId, sessionId: reservation.sessionId, session: await repository.getSessionSummary?.(admin.id, reservation.sessionId), status: "refused", answer, citations: [], inputTokens: 0, outputTokens: 0 };
+          return;
+        }
+        const { sources, wikiPages } = scopedSource
+          ? { sources: [scopedSource], wikiPages: [] as QaWikiPage[] }
+          : await retrieveContext(input.question.trim(), runtime.settings);
         signal?.throwIfAborted();
         if (sources.length === 0) {
           const answer = "当前没有可供问答的已发布文章。";
@@ -238,7 +260,11 @@ export function createQaService(input: {
         });
         // An invented/invalid citation invalidates the whole factual answer.
         const refused = parsed.refused || !parsed.evidence_supported || citations.length === 0 || citations.length !== parsed.citations.length;
-        const answer = refused ? "现有已发布文章证据不足，无法回答。" : parsed.answer.trim();
+        const answer = refused
+          ? scopedSession?.articleScope
+            ? `当前仅基于《${scopedSession.articleScope.title}》回答，文章证据不足。若要询问其他主题，请切换为主题问答。`
+            : "现有已发布文章证据不足，无法回答。"
+          : parsed.answer.trim();
         const status = refused ? "refused" as const : "succeeded" as const;
         signal?.throwIfAborted();
         const inputTokens = usage!.prompt_tokens!;
@@ -281,6 +307,14 @@ export function createQaService(input: {
       if (thinkingMode !== "enabled" && thinkingMode !== "disabled") throw new AuthError("INVALID_INPUT", "思考模式无效。");
       if (!await repository.updateThinkingMode(admin.id, sessionId, thinkingMode)) throw new AuthError("NOT_FOUND", "问答会话不存在。");
       return { thinkingMode };
+    },
+
+    async clearArticleScope(session: Session | undefined, sessionId: string) {
+      const admin = requireAdmin(session);
+      const runtime = await resolveRuntime();
+      requireEnabled(runtime.available);
+      if (!repository.clearArticleScope || !await repository.clearArticleScope(admin.id, sessionId)) throw new AuthError("NOT_FOUND", "问答会话不存在或已是主题问答。");
+      return { scope: "theme" as const };
     },
 
     async getSession(session: Session | undefined, sessionId: string) {

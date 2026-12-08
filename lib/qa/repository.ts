@@ -1,4 +1,5 @@
 import "server-only";
+import { AuthError } from "@/lib/auth/errors";
 import type { PoolClient, QueryResultRow } from "pg";
 import { pool } from "@/lib/db";
 import type { QaCitation, QaMessage, QaRepository, QaSession, QaSource, QaThinkingMode } from "./service";
@@ -150,19 +151,31 @@ async function messagesForSession(sessionId: string): Promise<QaMessage[]> {
 type SessionRow = QueryResultRow & {
   id: string; title: string; title_source: NonNullable<QaSession["titleSource"]>;
   thinking_mode: QaThinkingMode; created_at: Date; updated_at: Date; last_question_at: Date | null;
+  article_id: string | null; article_public_id: string | null; article_title: string | null; article_available: boolean | null;
 };
 const sessionColumns = `s.id, s.title, s.title_source, s.thinking_mode, s.created_at, s.updated_at,
-  (SELECT max(m.created_at) FROM qa_messages m WHERE m.session_id = s.id AND m.del_flag = false) AS last_question_at`;
+  (SELECT max(m.created_at) FROM qa_messages m WHERE m.session_id = s.id AND m.del_flag = false) AS last_question_at,
+  s.article_id, a.public_id AS article_public_id, av.title AS article_title,
+  (a.id IS NOT NULL AND a.del_flag = false AND a.deleted_at IS NULL AND a.archived_at IS NULL
+    AND c.id IS NOT NULL AND c.del_flag = false AND av.id IS NOT NULL AND av.status = 'published' AND av.del_flag = false
+    AND a.current_published_version_id = av.id) AS article_available`;
 function sessionSummary(row: SessionRow): Omit<QaSession, "messages"> {
   return { id: row.id, title: row.title, titleSource: row.title_source, thinkingMode: row.thinking_mode,
     createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString(),
-    lastQuestionAt: row.last_question_at?.toISOString() ?? null };
+    lastQuestionAt: row.last_question_at?.toISOString() ?? null,
+    ...(row.article_id && row.article_public_id ? {
+      articleScope: { articleId: row.article_public_id, title: row.article_title ?? "文章", available: Boolean(row.article_available) },
+    } : {}),
+  };
 }
 
 export const qaRepository: QaRepository = {
   async getSessionSummary(adminId, sessionId) {
     const result = await database().query<SessionRow>(`
       SELECT ${sessionColumns} FROM qa_sessions s
+      LEFT JOIN articles a ON a.id = s.article_id
+      LEFT JOIN article_versions av ON av.id = a.current_published_version_id AND av.article_id = a.id
+      LEFT JOIN categories c ON c.id = a.category_id
       WHERE s.id = $1 AND s.admin_id = $2 AND s.del_flag = false
     `, [sessionId, adminId]);
     return result.rows[0] ? sessionSummary(result.rows[0]) : undefined;
@@ -177,6 +190,9 @@ export const qaRepository: QaRepository = {
   async listSessions(adminId) {
     const result = await database().query<SessionRow>(`
       SELECT ${sessionColumns} FROM qa_sessions s
+      LEFT JOIN articles a ON a.id = s.article_id
+      LEFT JOIN article_versions av ON av.id = a.current_published_version_id AND av.article_id = a.id
+      LEFT JOIN categories c ON c.id = a.category_id
       WHERE s.admin_id = $1 AND s.del_flag = false
         AND EXISTS (SELECT 1 FROM qa_messages m WHERE m.session_id = s.id AND m.del_flag = false)
       ORDER BY last_question_at DESC, s.id
@@ -205,7 +221,32 @@ export const qaRepository: QaRepository = {
     return findRelevantPublishedSources(query, limit, articleVersionIds, maxCharacters);
   },
 
-  async beginQuestion({ adminId, sessionId, question, day, thinkingMode, defaultThinkingMode = "disabled" }) {
+  async getScopedSource(adminId, sessionId, maxCharacters = 1600) {
+    const bounded = Math.max(1, Math.min(Math.floor(maxCharacters), 10_000));
+    const result = await database().query<QueryResultRow & QaSource>(`
+      SELECT v.id AS "articleVersionId", a.public_id AS slug, v.title,
+        '/articles/' || a.public_id AS url,
+        substring(v.content_text FROM 1 FOR $3) AS "contentText"
+      FROM qa_sessions s
+      JOIN articles a ON a.id = s.article_id
+      JOIN article_versions v ON v.id = a.current_published_version_id AND v.article_id = a.id
+      JOIN categories c ON c.id = a.category_id AND c.del_flag = false
+      WHERE s.id = $1 AND s.admin_id = $2 AND s.del_flag = false
+        AND a.del_flag = false AND a.deleted_at IS NULL AND a.archived_at IS NULL
+        AND v.status = 'published' AND v.del_flag = false
+    `, [sessionId, adminId, bounded]);
+    return result.rows[0];
+  },
+
+  async clearArticleScope(adminId, sessionId) {
+    const result = await database().query(`
+      UPDATE qa_sessions SET article_id = NULL, updated_at = now()
+      WHERE id = $1 AND admin_id = $2 AND del_flag = false AND article_id IS NOT NULL
+    `, [sessionId, adminId]);
+    return result.rowCount === 1;
+  },
+
+  async beginQuestion({ adminId, sessionId, articleId, question, day, thinkingMode, defaultThinkingMode = "disabled" }) {
     const startedAt = Date.now();
     const client = await database().connect();
     let queuedMessageId = "";
@@ -216,12 +257,24 @@ export const qaRepository: QaRepository = {
       await client.query("BEGIN");
       if (!activeSessionId) {
         const created = await client.query<{ id: string }>(`
-          INSERT INTO qa_sessions (admin_id, thinking_mode)
-          SELECT id, $2 FROM users
-          WHERE id = $1 AND role = 'admin' AND status = 'active' AND del_flag = false
+          INSERT INTO qa_sessions (admin_id, thinking_mode, article_id)
+          SELECT u.id, $2, a.id
+          FROM users u
+          LEFT JOIN articles a ON a.public_id = $3
+            AND a.del_flag = false AND a.deleted_at IS NULL AND a.archived_at IS NULL
+            AND EXISTS (
+              SELECT 1 FROM article_versions v JOIN categories c ON c.id = a.category_id AND c.del_flag = false
+              WHERE v.id = a.current_published_version_id AND v.article_id = a.id
+                AND v.status = 'published' AND v.del_flag = false
+            )
+          WHERE u.id = $1 AND u.role = 'admin' AND u.status = 'active' AND u.del_flag = false
+            AND ($3::text IS NULL OR a.id IS NOT NULL)
           RETURNING id
-        `, [adminId, thinkingMode ?? defaultThinkingMode]);
-        if (!created.rows[0]) throw new Error("Admin account is not available.");
+        `, [adminId, thinkingMode ?? defaultThinkingMode, articleId ?? null]);
+        if (!created.rows[0]) {
+          if (articleId !== undefined) throw new AuthError("INVALID_INPUT", "文章当前不可用，无法开始定向问答。");
+          throw new Error("Admin account is not available.");
+        }
         activeSessionId = created.rows[0].id;
       }
       const session = await client.query<{ id: string; submission_sequence: string; thinking_mode: QaThinkingMode; title_source: string }>(`

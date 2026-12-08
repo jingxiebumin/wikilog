@@ -10,7 +10,16 @@ function readSessionSummary(value: unknown, sessionId: string): QaSessionSummary
   return { id: sessionId, title: item.title, createdAt: item.createdAt, updatedAt: item.updatedAt,
     lastQuestionAt: item.lastQuestionAt as string | null,
     ...(item.titleSource === "ai" || item.titleSource === "fallback" || item.titleSource === "legacy" ? { titleSource: item.titleSource } : {}),
-    ...(item.thinkingMode === "enabled" || item.thinkingMode === "disabled" ? { thinkingMode: item.thinkingMode } : {}) };
+    ...(item.thinkingMode === "enabled" || item.thinkingMode === "disabled" ? { thinkingMode: item.thinkingMode } : {}),
+    ...(item.articleScope && typeof item.articleScope === "object"
+      && typeof (item.articleScope as Record<string, unknown>).articleId === "string"
+      && typeof (item.articleScope as Record<string, unknown>).title === "string"
+      && typeof (item.articleScope as Record<string, unknown>).available === "boolean"
+      ? { articleScope: {
+        articleId: (item.articleScope as Record<string, unknown>).articleId as string,
+        title: (item.articleScope as Record<string, unknown>).title as string,
+        available: (item.articleScope as Record<string, unknown>).available as boolean,
+      } } : {}) };
 }
 
 export class QaClientStreamError extends Error {

@@ -17,6 +17,7 @@ function fixture(overrides: Partial<Parameters<typeof createQaService>[0]> = {})
     getSessionSummary: vi.fn(async () => undefined), getSession: vi.fn(async () => undefined), listSessions: vi.fn(async () => []), deleteSession: vi.fn(async () => undefined),
     updateThinkingMode: vi.fn(async () => true), waitForTurn: vi.fn(async () => true),
     beginQuestion: vi.fn(async () => ({ allowed: true, messageId: "message", sessionId: "session", thinkingMode: "disabled" as const })),
+    getScopedSource: vi.fn(async () => undefined), clearArticleScope: vi.fn(async () => true),
     searchPublishedSources: vi.fn(async () => [source]), findPublishedSources: vi.fn(async () => [source]), settleQuestion: vi.fn(async () => true),
   };
   const stream = vi.fn<QaProvider["stream"]>(async function* () {
@@ -86,6 +87,53 @@ describe("streaming admin Q&A service boundaries", () => {
     await collect(service.askStream(admin, { question: "后续问题", sessionId: "session" }));
     expect(stream.mock.calls[0][0].titleQuestion).toBeUndefined();
     expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ sessionTitle: undefined }));
+  });
+
+  it("uses the session article scope as direct evidence without running topic retrieval", async () => {
+    const { service, repository, stream, wikiSearch } = fixture();
+    vi.mocked(repository.getSessionSummary!).mockResolvedValue({
+      id: "session", title: "文章问答", titleSource: "fallback", createdAt: "2026-12-07", updatedAt: "2026-12-07", lastQuestionAt: null,
+      articleScope: { articleId: "42", title: "事务文章", available: true },
+    });
+    vi.mocked(repository.getScopedSource!).mockResolvedValue({ ...source, contentText: "这是文章的完整原文。" });
+    stream.mockImplementation(async function* ({ sources }) {
+      expect(sources).toEqual([{ ...source, contentText: "这是文章的完整原文。" }]);
+      yield { content: JSON.stringify({ ...answer, citations: [{ sourceId: "version", quote: "这是文章的完整原文。" }] }) };
+      yield { finishReason: "stop", usage: { prompt_tokens: 2, completion_tokens: 3 } };
+    });
+    await collect(service.askStream(admin, { sessionId: "session", question: "再解释一下" }));
+    expect(wikiSearch).not.toHaveBeenCalled();
+    expect(repository.searchPublishedSources).not.toHaveBeenCalled();
+    expect(repository.findPublishedSources).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unavailable bound article with an explicit switch suggestion and no topic fallback", async () => {
+    const { service, repository, stream, wikiSearch } = fixture();
+    vi.mocked(repository.getSessionSummary!).mockResolvedValue({
+      id: "session", title: "文章问答", titleSource: "fallback", createdAt: "2026-12-07", updatedAt: "2026-12-07", lastQuestionAt: null,
+      articleScope: { articleId: "42", title: "已下架文章", available: false },
+    });
+    vi.mocked(repository.getScopedSource!).mockResolvedValue(undefined);
+    const events = await collect(service.askStream(admin, { sessionId: "session", question: "再解释一下" }));
+    expect(events.at(-1)).toMatchObject({ type: "done", status: "refused", answer: expect.stringContaining("请切换为主题问答") });
+    expect(stream).not.toHaveBeenCalled();
+    expect(wikiSearch).not.toHaveBeenCalled();
+    expect(repository.searchPublishedSources).not.toHaveBeenCalled();
+  });
+
+  it("explains that a refused out-of-scope question can explicitly switch to topic Q&A", async () => {
+    const { service, repository, stream } = fixture();
+    vi.mocked(repository.getSessionSummary!).mockResolvedValue({
+      id: "session", title: "文章问答", titleSource: "fallback", createdAt: "2026-12-07", updatedAt: "2026-12-07", lastQuestionAt: null,
+      articleScope: { articleId: "42", title: "事务文章", available: true },
+    });
+    vi.mocked(repository.getScopedSource!).mockResolvedValue(source);
+    stream.mockImplementation(async function* () {
+      yield { content: JSON.stringify({ ...answer, refused: true, evidence_supported: false, citations: [] }) };
+      yield { finishReason: "stop", usage: { prompt_tokens: 2, completion_tokens: 3 } };
+    });
+    const events = await collect(service.askStream(admin, { sessionId: "session", question: "Docker 是什么？" }));
+    expect(events.at(-1)).toMatchObject({ type: "done", status: "refused", answer: expect.stringContaining("请切换为主题问答") });
   });
 
   it("uses Wiki to locate current article evidence and bounds every context before calling the provider", async () => {

@@ -54,12 +54,15 @@ export function AdminQa({
 }) {
   const params = useSearchParams();
   const initialQuestion = params.get("question") ?? "";
+  const initialArticleId = params.get("articleId") ?? undefined;
+  const initialArticleTitle = params.get("articleTitle") ?? "文章";
   const [sessions, setSessions] = useState(initialSessions);
   const shouldStartNew = startNewSession || Boolean(initialQuestion);
   const [selectedId, setSelectedId] = useState(shouldStartNew ? "" : initialSessions[0]?.id ?? "");
   const [messages, setMessages] = useState<UiMessage[]>(shouldStartNew ? [] : initialMessages);
   // The empty ID owns the unsent new-session draft, including article-prefilled questions.
   const [questionDrafts, setQuestionDrafts] = useState<Record<string, string>>({ "": initialQuestion });
+  const [pendingArticleId, setPendingArticleId] = useState<string | undefined>(initialArticleId);
   const question = questionDrafts[selectedId] ?? "";
   function setQuestion(value: string) {
     setQuestionDrafts((current) => ({ ...current, [selectedId]: value }));
@@ -117,6 +120,7 @@ export function AdminQa({
     const result = await requestJson<{ session: QaSession }>(`/api/admin/qa/sessions/${id}`);
     if (!mounted.current) return;
     setSelectedId(id);
+    setPendingArticleId(undefined);
     setMessages(result.session.messages);
     setThinkingMode(result.session.thinkingMode ?? defaultThinkingMode);
     const summary = result.session;
@@ -137,6 +141,19 @@ export function AdminQa({
     setSelectedId("");
     setMessages([]);
     setThinkingMode(defaultThinkingMode);
+    setPendingArticleId(undefined);
+  }
+
+  async function clearArticleScope() {
+    if (locked.current || !selectedId) return;
+    locked.current = true;
+    setBusy(true);
+    try {
+      await requestJson(`/api/admin/qa/sessions/${selectedId}`, "PATCH", { scope: "theme" });
+      if (!mounted.current) return;
+      setSessions((current) => current.map((item) => item.id === selectedId ? { ...item, articleScope: undefined } : item));
+    } catch (caught) { toast.error(caught instanceof Error ? caught.message : "切换问答范围失败，请重试。"); }
+    finally { locked.current = false; if (mounted.current) setBusy(false); }
   }
 
   async function changeThinkingMode(enabled: boolean) {
@@ -186,7 +203,7 @@ export function AdminQa({
     try {
       const response = await fetch(sessionId ? `/api/admin/qa/sessions/${sessionId}/messages` : "/api/admin/qa/sessions", {
         method: "POST", headers: { Accept: "text/event-stream", "Content-Type": "application/json" },
-        body: JSON.stringify({ question: submittedQuestion, thinkingMode, ...(modelId ? { modelId } : {}) }), signal: abort.signal,
+        body: JSON.stringify({ question: submittedQuestion, thinkingMode, ...(modelId ? { modelId } : {}), ...(!sessionId && pendingArticleId ? { articleId: pendingArticleId } : {}) }), signal: abort.signal,
       });
       for await (const event of readQaStream(response, abort.signal)) {
         if (event.type === "start") {
@@ -201,6 +218,7 @@ export function AdminQa({
             const now = new Date().toISOString();
             return [event.session ?? { ...(existing ?? { id: sessionId, title: fallbackQaSessionTitle(submittedQuestion), titleSource: "fallback", createdAt: now }), thinkingMode, updatedAt: now, lastQuestionAt: now }, ...current.filter((item) => item.id !== sessionId)];
           });
+          setPendingArticleId(undefined);
         } else if (event.type === "reasoning") {
           update({ status: "processing", uiStatus: event.state === "started" && !received ? "thinking" : "generating" });
         } else if (event.type === "delta") {
@@ -284,7 +302,17 @@ export function AdminQa({
       </aside>
       <section className="qa-conversation flex-1 min-w-0 flex flex-col h-full min-h-0 p-5 md:p-6" aria-label="文章问答">
         <div className="qa-conversation-heading shrink-0 pb-3.5 mb-3 border-b border-zinc-200/80 flex items-center justify-between gap-4">
-          <h2 className="m-0 min-w-0 text-base font-semibold text-gray-900 truncate">{sessions.find((session) => session.id === selectedId)?.title ?? "新问答"}</h2>
+          <div className="min-w-0">
+            <h2 className="m-0 min-w-0 text-base font-semibold text-gray-900 truncate">{sessions.find((session) => session.id === selectedId)?.title ?? "新问答"}</h2>
+            {(() => {
+              const scope = sessions.find((session) => session.id === selectedId)?.articleScope
+                ?? (pendingArticleId ? { articleId: pendingArticleId, title: initialArticleTitle, available: true } : undefined);
+              return scope ? <p className="m-0 mt-1 flex items-center gap-2 text-xs text-zinc-500">
+                <span>{scope.available ? `基于《${scope.title}》提问` : `当前范围文章《${scope.title}》不可用`}</span>
+                {selectedId ? <button className="text-[#1B4332] hover:underline disabled:opacity-50" disabled={busy} onClick={() => void clearArticleScope()} type="button">切换为主题问答</button> : null}
+              </p> : null;
+            })()}
+          </div>
           {selectedId ? <Button className="h-9 shrink-0 px-3.5 rounded-lg text-sm font-medium" disabled={busy} icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setPendingRemoval(sessions.find((session) => session.id === selectedId))} type="button" variant="danger">删除会话</Button> : null}
         </div>
         <div className={`qa-messages flex-1 min-h-0 overflow-y-auto thin-scrollbar ${messages.length === 0 ? "flex flex-col items-center justify-center px-6 text-center select-none" : "px-2 py-2 pr-3 space-y-5"}`} aria-live="polite" ref={messagesRef}>

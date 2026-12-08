@@ -43,7 +43,7 @@ describe("browser Q&A SSE decoding", () => {
   });
 
   it("validates and passes through an optional server-generated session summary", async () => {
-    const session = { id: "session", title: "Redis 向量索引", titleSource: "ai", createdAt: "2026-12-07T02:00:00Z", updatedAt: "2026-12-07T02:00:00Z", lastQuestionAt: "2026-12-07T02:00:00Z" };
+    const session = { id: "session", title: "Redis 向量索引", titleSource: "ai", createdAt: "2026-12-07T02:00:00Z", updatedAt: "2026-12-07T02:00:00Z", lastQuestionAt: "2026-12-07T02:00:00Z", articleScope: { articleId: "104", title: "Redis", available: true } };
     const events = await collect(response(frame({ ...start, session }) + frame({ ...done, session })));
     expect(events[0]).toMatchObject({ type: "start", session });
     expect(events.at(-1)).toMatchObject({ type: "done", session });

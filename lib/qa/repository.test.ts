@@ -42,6 +42,7 @@ describe("Q&A repository", () => {
   let database: PGlite;
   let adminId: string;
   let articleVersionId: string;
+  let articlePublicId: string;
 
   async function createSession(): Promise<string> {
     const result = await database.query<{ id: string }>(`
@@ -80,10 +81,11 @@ describe("Q&A repository", () => {
       "INSERT INTO categories (slug, name, created_by, updated_by) VALUES ('engineering', 'Engineering', $1, $1) RETURNING id",
       [adminId],
     );
-    const article = await database.query<{ id: string }>(
-      "INSERT INTO articles (slug, category_id, created_by, updated_by) VALUES ('article', $1, $2, $2) RETURNING id",
+    const article = await database.query<{ id: string; public_id: string }>(
+      "INSERT INTO articles (slug, category_id, created_by, updated_by) VALUES ('article', $1, $2, $2) RETURNING id, public_id",
       [category.rows[0].id, adminId],
     );
+    articlePublicId = article.rows[0].public_id;
     const version = await database.query<{ id: string }>(`
       INSERT INTO article_versions (article_id, version_number, status, title, summary, content_text, cover, read_minutes, published_at, created_by, updated_by)
       VALUES ($1, 1, 'published', 'Article', 'Summary', '数据库事务保证状态变更的一致性。', 'content', 1, '2026-11-15', $2, $2) RETURNING id
@@ -448,6 +450,60 @@ describe("Q&A repository", () => {
       question: "cross-admin question",
       day: "2026-11-15",
     })).rejects.toThrow("Q&A session is not available.");
+  });
+
+  it("binds a stable article id to a new session and reads the current published source", async () => {
+    const reservation = await qaRepository.beginQuestion({ adminId, articleId: articlePublicId, question: "这篇文章讲了什么", day: "2026-12-07" });
+    const summary = await qaRepository.getSessionSummary!(adminId, reservation.sessionId);
+    expect(summary?.articleScope).toMatchObject({ articleId: articlePublicId, title: "Article", available: true });
+    await expect(qaRepository.getScopedSource!(adminId, reservation.sessionId)).resolves.toMatchObject({ articleVersionId, title: "Article", contentText: "数据库事务保证状态变更的一致性。" });
+  });
+
+  it("rejects a forged or unavailable article id before creating a session", async () => {
+    await expect(qaRepository.beginQuestion({ adminId, articleId: "999999", question: "问题", day: "2026-12-07" })).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    await expect(qaRepository.listSessions(adminId)).resolves.toEqual([]);
+  });
+
+  it("reads the updated published version for an existing article scope", async () => {
+    const reservation = await qaRepository.beginQuestion({ adminId, articleId: articlePublicId, question: "问题", day: "2026-12-07" });
+    const updated = await database.query<{ id: string }>(`
+      INSERT INTO article_versions (article_id, version_number, status, title, summary, content_text, cover, read_minutes, published_at, created_by, updated_by)
+      SELECT article_id, 2, 'published', 'Updated Article', 'Summary', '这是刚发布的新版原文。', 'content', 1, '2026-12-07', $2, $2
+      FROM article_versions WHERE id = $1 RETURNING id
+    `, [articleVersionId, adminId]);
+    await database.query(`UPDATE article_versions SET status = 'archived' WHERE id = $1`, [articleVersionId]);
+    await database.query(`UPDATE articles SET current_published_version_id = $2 WHERE public_id = $1`, [articlePublicId, updated.rows[0].id]);
+    await expect(qaRepository.getScopedSource!(adminId, reservation.sessionId)).resolves.toMatchObject({ articleVersionId: updated.rows[0].id, title: "Updated Article", contentText: "这是刚发布的新版原文。" });
+  });
+
+  it("marks a bound source unavailable when the article is hidden and never falls back to another source", async () => {
+    const reservation = await qaRepository.beginQuestion({ adminId, articleId: articlePublicId, question: "问题", day: "2026-12-07" });
+    await database.query("UPDATE articles SET archived_at = now() WHERE public_id = $1", [articlePublicId]);
+    await expect(qaRepository.getScopedSource!(adminId, reservation.sessionId)).resolves.toBeUndefined();
+    await expect(qaRepository.getSessionSummary!(adminId, reservation.sessionId)).resolves.toMatchObject({ articleScope: { articleId: articlePublicId, available: false } });
+  });
+
+  it.each([
+    ["deleted_at = now()", "文章被删除"],
+    ["category_id = (SELECT id FROM categories WHERE slug = 'invalid-category')", "分类失效"],
+  ])("marks a bound source unavailable after %s", async (change) => {
+    const reservation = await qaRepository.beginQuestion({ adminId, articleId: articlePublicId, question: "问题", day: "2026-12-07" });
+    if (change.startsWith("category_id")) {
+      await database.query("INSERT INTO categories (slug, name, created_by, updated_by) VALUES ('invalid-category', 'Invalid', $1, $1)", [adminId]);
+      await database.query("UPDATE categories SET del_flag = true WHERE slug = 'engineering'");
+    } else await database.query(`UPDATE articles SET ${change} WHERE public_id = $1`, [articlePublicId]);
+    await expect(qaRepository.getScopedSource!(adminId, reservation.sessionId)).resolves.toBeUndefined();
+  });
+
+  it("keeps article scope isolated by session owner and clears it only through an explicit switch", async () => {
+    const first = await qaRepository.beginQuestion({ adminId, articleId: articlePublicId, question: "问题", day: "2026-12-07" });
+    await qaRepository.beginQuestion({ adminId, sessionId: first.sessionId, articleId: "999999", question: "越权修改范围", day: "2026-12-07" });
+    await expect(qaRepository.getSessionSummary!(adminId, first.sessionId)).resolves.toMatchObject({ articleScope: { articleId: articlePublicId } });
+    const other = await database.query<{ id: string }>("INSERT INTO users (email, display_name, password_hash, role, status) VALUES ('other-scope@example.test', 'Other', 'hash', 'admin', 'active') RETURNING id");
+    await expect(qaRepository.clearArticleScope!(other.rows[0].id, first.sessionId)).resolves.toBe(false);
+    await expect(qaRepository.getSessionSummary!(adminId, first.sessionId)).resolves.toMatchObject({ articleScope: { articleId: articlePublicId } });
+    await expect(qaRepository.clearArticleScope!(adminId, first.sessionId)).resolves.toBe(true);
+    await expect(qaRepository.getSessionSummary!(adminId, first.sessionId)).resolves.not.toHaveProperty("articleScope");
   });
 
   it("stores validated AI titles once and orders summaries by the latest submitted question", async () => {

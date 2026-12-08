@@ -103,6 +103,23 @@ describe("管理员问答会话删除", () => {
     expect(messages?.querySelector("img")).toBeTruthy();
     expect(screen.queryByText("选择或新建一个会话")).toBeNull();
   });
+
+  it("显示可恢复的文章范围，并在显式切换时清除服务端范围", async () => {
+    const fetchMock = vi.fn(async () => Response.json({ scope: "theme" }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(createElement(AdminQa, {
+      enabled: true,
+      models: ["deepseek-chat"],
+      canSelectModel: false,
+      initialSessions: [{ ...session, articleScope: { articleId: "104", title: "Redis 入门", available: true } }],
+      initialMessages: [],
+    }));
+
+    expect(screen.getByText("基于《Redis 入门》提问")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "切换为主题问答" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/admin/qa/sessions/session-1", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ scope: "theme" }) })));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "切换为主题问答" })).toBeNull());
+  });
 });
 
 describe("管理员问答引用文章", () => {
