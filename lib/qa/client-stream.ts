@@ -1,4 +1,5 @@
 import type { QaSessionSummary, QaStreamEvent } from "./sse";
+import { isQaRefusalReason } from "./refusal";
 
 function readSessionSummary(value: unknown, sessionId: string): QaSessionSummary | undefined {
   if (!value || typeof value !== "object") return undefined;
@@ -79,8 +80,10 @@ function parseEvent(name: string, data: string): QaStreamEvent | undefined {
           title: citation.title as string, url: citation.url as string, quote: citation.quote as string };
       });
       const session = readSessionSummary(value.session, value.sessionId);
+      const refusalReason = value.status === "refused" && isQaRefusalReason(value.refusalReason) ? value.refusalReason : undefined;
       return { type: "done", messageId: value.messageId, sessionId: value.sessionId, status: value.status,
         ...(session ? { session } : {}),
+        ...(refusalReason ? { refusalReason } : {}),
         answer: value.answer, citations, inputTokens: value.inputTokens, outputTokens: value.outputTokens };
     }
     default: return undefined;

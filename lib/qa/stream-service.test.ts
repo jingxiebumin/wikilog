@@ -74,7 +74,7 @@ describe("streaming Q&A finalization", () => {
   it("sends a refusal without citations if the repository finds a changed source at commit", async () => {
     const { service, repository } = fixture(() => result(JSON.stringify(answer)));
     vi.mocked(repository.settleQuestion).mockResolvedValue("sources_changed");
-    expect((await collect(service.askStream(admin, { question: "问题" }))).at(-1)).toMatchObject({ type: "done", status: "refused", answer: "来源文章已发生变化，请重新提问。", citations: [] });
+    expect((await collect(service.askStream(admin, { question: "问题" }))).at(-1)).toMatchObject({ type: "done", status: "refused", refusalReason: "invalid_citation", answer: "来源文章已发生变化，请重新提问。", citations: [] });
   });
 
   it.each([
@@ -83,8 +83,14 @@ describe("streaming Q&A finalization", () => {
     [...answer.citations, { sourceId: "invented-version", quote: source.contentText }],
   ])("refuses invalid or mixed citations: %j", async (...citations) => {
     const { service, repository } = fixture(() => result(JSON.stringify({ ...answer, citations })));
-    expect((await collect(service.askStream(admin, { question: "问题" }))).at(-1)).toMatchObject({ type: "done", status: "refused", citations: [] });
-    expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ status: "refused", citations: [] }));
+    expect((await collect(service.askStream(admin, { question: "问题" }))).at(-1)).toMatchObject({ type: "done", status: "refused", refusalReason: "invalid_citation", answer: expect.stringContaining("引用校验"), citations: [] });
+    expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ status: "refused", refusalReason: "invalid_citation", citations: [] }));
+  });
+
+  it("persists and emits a model evidence refusal reason", async () => {
+    const { service, repository } = fixture(() => result(JSON.stringify({ ...answer, refused: true, evidence_supported: false, citations: [] })));
+    expect((await collect(service.askStream(admin, { question: "问题" }))).at(-1)).toMatchObject({ type: "done", status: "refused", refusalReason: "insufficient_evidence" });
+    expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ status: "refused", refusalReason: "insufficient_evidence" }));
   });
 
   it("records timeouts without consuming quota", async () => {

@@ -33,6 +33,32 @@ async function start(send: ReturnType<typeof transport>["send"]) {
 afterEach(() => { cleanup(); navigation.search = ""; vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("管理员问答 SSE 页面", () => {
+  it.each([
+    ["missing_reference", "请补充所指文章或主题。"],
+    ["scoped_source_unavailable", "当前范围来源不可用，请切换为主题问答。"],
+    ["no_retrieval_results", "未检索到相关已发布文章，请补充更明确的主题。"],
+    ["insufficient_evidence", "模型判断现有文章证据不足，请换个问法或补充主题。"],
+    ["invalid_citation", "引用校验未通过，请重新提问。"],
+  ] as const)("shows the same safe reason for live and reloaded %s refusals", async (refusalReason, text) => {
+    const { send } = transport();
+    const first = render(createElement(AdminQa, props));
+    submit(); await start(send);
+    await send({ ...done, status: "refused", refusalReason, answer: "保存的拒答提示", citations: [] });
+    expect(await screen.findByText(`拒答原因：${text}`)).toBeTruthy();
+    first.unmount();
+    render(createElement(AdminQa, { ...props, initialMessages: [{ id: "message-1", question: "事务有什么作用？", status: "refused", refusalReason,
+      answer: "保存的拒答提示", citations: [], modelId: "deepseek-chat", inputTokens: 2, outputTokens: 3, createdAt: "2026-12-08" }] }));
+    expect(screen.getByText(`拒答原因：${text}`)).toBeTruthy();
+    expect(screen.getByText("保存的拒答提示")).toBeTruthy();
+  });
+
+  it("shows legacy refusals without guessing their reason", () => {
+    render(createElement(AdminQa, { ...props, initialMessages: [{ id: "legacy", question: "旧问题", status: "refused", answer: "旧拒答原文", citations: [],
+      modelId: null, inputTokens: null, outputTokens: null, createdAt: "2026-12-01", refusalReason: null }] }));
+    expect(screen.getByText("拒答")).toBeTruthy();
+    expect(screen.getByText("旧拒答原文")).toBeTruthy();
+    expect(screen.queryByText(/拒答原因：/)).toBeNull();
+  });
   it("文章预填问题只保留在新会话草稿中，旧会话使用各自的输入", async () => {
     const question = "请基于《Redis 入门》的原文回答：";
     navigation.search = new URLSearchParams({ question }).toString();
@@ -188,8 +214,8 @@ describe("管理员问答 SSE 页面", () => {
     const next = transport();
     render(createElement(AdminQa, props));
     submit(); await start(next.send);
-    await next.send({ ...done, status: "refused", answer: "现有已发布文章证据不足，无法回答。", citations: [] });
-    expect(await screen.findByText("拒答")).toBeTruthy();
+    await next.send({ ...done, status: "refused", refusalReason: "insufficient_evidence", answer: "现有已发布文章证据不足，无法回答。", citations: [] });
+    expect(await screen.findByText("拒答原因：模型判断现有文章证据不足，请换个问法或补充主题。")).toBeTruthy();
     expect(screen.getByText("现有已发布文章证据不足，无法回答。")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "引用文章" })).toBeNull();
   });

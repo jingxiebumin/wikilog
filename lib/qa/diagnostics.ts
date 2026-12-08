@@ -1,5 +1,6 @@
 import "server-only";
 import { getQaSettings } from "./settings-repository";
+import type { QaRefusalReason } from "./refusal";
 
 const SQL_STATE = /^[0-9A-Z]{5}$/;
 const NETWORK_ERROR_CODES = new Set([
@@ -35,6 +36,10 @@ export async function logQaDiagnostic(operation: string, error: unknown, enabled
     operation,
     ...(code ? { errorCode: code } : { errorType: "unexpected" }),
   });
+}
+
+export function logQaRefusalDiagnostic(reason: QaRefusalReason, stage: "context" | "model" | "settlement", enabled = false): void {
+  if (enabled) console.error("[admin-qa] question refused", { stage, reason });
 }
 
 /** Only callers' fixed diagnostic metadata is accepted here; never pass arbitrary upstream objects. */

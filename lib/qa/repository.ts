@@ -2,7 +2,7 @@ import "server-only";
 import { AuthError } from "@/lib/auth/errors";
 import type { PoolClient, QueryResultRow } from "pg";
 import { pool } from "@/lib/db";
-import type { QaCitation, QaMessage, QaRepository, QaSession, QaSource, QaThinkingMode } from "./service";
+import type { QaCitation, QaMessage, QaRefusalReason, QaRepository, QaSession, QaSource, QaThinkingMode } from "./service";
 import { QA_SETTINGS_LIMITS } from "./settings-limits";
 import { fallbackQaSessionTitle, normalizeQaSessionTitle } from "./session-title";
 import { normalizeRetrievalQuery, rankRelatedText } from "./retrieval";
@@ -13,6 +13,7 @@ type MessageRow = QueryResultRow & {
   question: string;
   answer: string | null;
   status: QaMessage["status"];
+  refusal_reason: QaRefusalReason | null;
   model_id: string | null;
   input_tokens: number | null;
   output_tokens: number | null;
@@ -114,7 +115,7 @@ async function citationsForMessage(messageId: string): Promise<QaCitation[]> {
 
 async function messagesForSession(sessionId: string): Promise<QaMessage[]> {
   const result = await database().query<MessageRow>(`
-    SELECT id, question, answer, status, model_id, input_tokens, output_tokens, thinking_mode, created_at
+    SELECT id, question, answer, status, refusal_reason, model_id, input_tokens, output_tokens, thinking_mode, created_at
     FROM qa_messages WHERE session_id = $1 AND del_flag = false ORDER BY submission_sequence
   `, [sessionId]);
   return Promise.all(result.rows.map(async (row) => ({
@@ -122,6 +123,7 @@ async function messagesForSession(sessionId: string): Promise<QaMessage[]> {
     question: row.question,
     answer: row.answer,
     status: row.status,
+    refusalReason: row.refusal_reason,
     modelId: row.model_id,
     inputTokens: row.input_tokens,
     outputTokens: row.output_tokens,
@@ -174,9 +176,9 @@ export const qaRepository: QaRepository = {
     await expireStaleQuestionsForAdmin(adminId);
     const bounded = Math.max(1, Math.min(Math.floor(limit), 20));
     const result = await database().query<MessageRow>(`
-      SELECT id, question, answer, status, model_id, input_tokens, output_tokens, thinking_mode, created_at, submission_sequence
+      SELECT id, question, answer, status, refusal_reason, model_id, input_tokens, output_tokens, thinking_mode, created_at, submission_sequence
       FROM (
-        SELECT m.id, m.question, m.answer, m.status, m.model_id, m.input_tokens, m.output_tokens, m.thinking_mode, m.created_at, m.submission_sequence
+        SELECT m.id, m.question, m.answer, m.status, m.refusal_reason, m.model_id, m.input_tokens, m.output_tokens, m.thinking_mode, m.created_at, m.submission_sequence
         FROM qa_messages m
         JOIN qa_sessions s ON s.id = m.session_id AND s.admin_id = m.admin_id AND s.del_flag = false
         WHERE m.admin_id = $1 AND m.session_id = $2 AND s.id = $2
@@ -191,6 +193,7 @@ export const qaRepository: QaRepository = {
       question: row.question,
       answer: row.answer,
       status: row.status,
+      refusalReason: row.refusal_reason,
       modelId: row.model_id,
       inputTokens: row.input_tokens,
       outputTokens: row.output_tokens,
@@ -403,6 +406,7 @@ export const qaRepository: QaRepository = {
       let answer = input.answer ?? null;
       let successCounted = false;
       let sourcesChanged = false;
+      let refusalReason: QaRefusalReason | null = input.refusalReason ?? null;
       if (status === "succeeded" && input.citations?.length) {
         // Lock current source rows through commit. Publication/deletion cannot race final settlement.
         const sources = await client.query<{ id: string; content_text: string }>(`
@@ -418,6 +422,7 @@ export const qaRepository: QaRepository = {
         if (sourcesChanged) {
           status = "refused";
           answer = "来源文章已发生变化，请重新提问。";
+          refusalReason = "invalid_citation";
         }
       }
       if (status === "succeeded") {
@@ -436,13 +441,14 @@ export const qaRepository: QaRepository = {
         if (!successCounted) {
           status = "refused";
           answer = "今日成功回答次数已用完。";
+          refusalReason = null;
         }
       }
       await client.query(`
-        UPDATE qa_messages SET status = $3, answer = $4, model_id = $5,
-          input_tokens = $6, output_tokens = $7, updated_at = now()
+        UPDATE qa_messages SET status = $3, answer = $4, refusal_reason = $5, model_id = $6,
+          input_tokens = $7, output_tokens = $8, updated_at = now()
         WHERE id = $1 AND admin_id = $2 AND status = 'processing'
-      `, [input.messageId, input.adminId, status, answer, input.modelId ?? null,
+      `, [input.messageId, input.adminId, status, answer, refusalReason, input.modelId ?? null,
         input.inputTokens ?? null, input.outputTokens ?? null]);
       for (const citation of status === "succeeded" ? input.citations ?? [] : []) {
         await client.query(`

@@ -30,6 +30,17 @@ function fixture(overrides: Partial<Parameters<typeof createQaService>[0]> = {})
 afterEach(() => vi.restoreAllMocks());
 
 describe("streaming admin Q&A service boundaries", () => {
+  it("logs only a safe refusal reason and stage when diagnostics are enabled", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { service } = fixture();
+    await collect(service.askStream(admin, { question: "没理解，再解释一下，私密问题正文" }));
+    expect(log.mock.calls).toEqual([["[admin-qa] question refused", { stage: "context", reason: "missing_reference" }]]);
+    log.mockClear();
+    const quiet = fixture({ settings: { ...QA_SETTINGS_DEFAULTS, enabled: true, diagnosticLoggingEnabled: false } });
+    await collect(quiet.service.askStream(admin, { question: "再解释一下" }));
+    expect(log).not.toHaveBeenCalled();
+  });
+
   it.each([undefined, { ...admin, role: "reader" }, { ...admin, status: "disabled" }, { ...admin, passwordResetRequired: true }])("rejects unauthorized identities before any runtime or data work: %j", async (session) => {
     const runtime = vi.fn();
     const { service, repository, stream } = fixture({ runtime });
@@ -152,7 +163,7 @@ describe("streaming admin Q&A service boundaries", () => {
       { id: "failed", question: "Redis 是什么？", answer: "失败答案", status: "failed", modelId: "deepseek-chat", inputTokens: null, outputTokens: null, citations: [], createdAt: "2026-12-07" },
     ] });
     const events = await collect(service.askStream(admin, { sessionId: "session", question }));
-    expect(events.at(-1)).toMatchObject({ type: "done", status: "refused", answer: expect.stringContaining("请补充") });
+    expect(events.at(-1)).toMatchObject({ type: "done", status: "refused", refusalReason: "missing_reference", answer: expect.stringContaining("请补充") });
     expect(stream).not.toHaveBeenCalled();
     expect(wikiSearch).not.toHaveBeenCalled();
   });
@@ -183,7 +194,7 @@ describe("streaming admin Q&A service boundaries", () => {
     });
     vi.mocked(repository.getScopedSource!).mockResolvedValue(undefined);
     const events = await collect(service.askStream(admin, { sessionId: "session", question: "再解释一下" }));
-    expect(events.at(-1)).toMatchObject({ type: "done", status: "refused", answer: expect.stringContaining("请切换为主题问答") });
+    expect(events.at(-1)).toMatchObject({ type: "done", status: "refused", refusalReason: "scoped_source_unavailable", answer: expect.stringContaining("请切换为主题问答") });
     expect(stream).not.toHaveBeenCalled();
     expect(wikiSearch).not.toHaveBeenCalled();
     expect(repository.searchPublishedSources).not.toHaveBeenCalled();
@@ -226,7 +237,7 @@ describe("streaming admin Q&A service boundaries", () => {
     expect(stream).toHaveBeenCalledWith(expect.objectContaining({ wikiPages: [], sources: [{ ...source, evidenceSegments: [source.contentText] }] }));
     stream.mockClear();
     vi.mocked(repository.searchPublishedSources).mockResolvedValue([]);
-    expect((await collect(service.askStream(admin, { question: "没有证据" }))).at(-1)).toMatchObject({ type: "done", status: "refused", citations: [] });
+    expect((await collect(service.askStream(admin, { question: "没有证据" }))).at(-1)).toMatchObject({ type: "done", status: "refused", refusalReason: "no_retrieval_results", answer: expect.stringContaining("未检索到相关"), citations: [] });
     expect(stream).not.toHaveBeenCalled();
   });
 
@@ -250,7 +261,7 @@ describe("streaming admin Q&A service boundaries", () => {
     expect(sent.every((item) => item.contentText.length <= 2200)).toBe(true);
     expect(sent.every((item) => item.evidenceSegments?.length === 2)).toBe(true);
     expect(sent.every((item) => item.contentText.length < 1000)).toBe(true);
-    expect(result.at(-1)).toMatchObject({ type: "done", status: "refused", citations: [] });
+    expect(result.at(-1)).toMatchObject({ type: "done", status: "refused", refusalReason: "invalid_citation", citations: [] });
   });
 
   it("applies saved context, timeout, question and quota settings and the saved default model", async () => {

@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import Image from "next/image";
 import { Send, Trash2 } from "lucide-react";
 import type { QaMessage, QaSession, QaThinkingMode } from "@/lib/qa/service";
+import { isQaRefusalReason, QA_REFUSAL_REASON_TEXT } from "@/lib/qa/refusal";
 import { FORM_SELECT_CLASS } from "@/components/ui/FormControls";
 import { Button } from "@/components/ui/Button";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
@@ -229,6 +230,7 @@ export function AdminQa({
           if (event.session) setSessions((current) => current.map((item) => item.id === event.sessionId ? event.session! : item));
           window.clearInterval(timer);
           update({ id: event.messageId, status: event.status, uiStatus: event.status, answer: event.answer,
+            refusalReason: event.refusalReason,
             citations: event.citations.map((citation, index) => ({ ...citation, id: `${event.messageId}-${index}` })),
             inputTokens: event.inputTokens, outputTokens: event.outputTokens });
         } else if (event.type === "error") {
@@ -384,7 +386,7 @@ function QaMessageView({ message }: { message: UiMessage }) {
       </div>
       <div className="flex justify-start">
         <div className="qa-answer-card min-w-0 max-w-[85%] rounded-2xl rounded-tl-sm bg-white/95 border border-zinc-200/80 p-4 md:p-5 shadow-2xs text-sm text-zinc-800 leading-relaxed space-y-3 break-words">
-          <p role="status" className="m-0 text-xs text-zinc-500">{message.errorText ?? statusText}</p>
+          <p role="status" className="m-0 text-xs text-zinc-500">{message.errorText ?? (status === "refused" && isQaRefusalReason(message.refusalReason) ? `拒答原因：${QA_REFUSAL_REASON_TEXT[message.refusalReason]}` : statusText)}</p>
           {message.answer && (status === "succeeded" || status === "refused")
             ? <QaAnswerMarkdown answer={message.answer} citations={message.citations} />
             : pending && message.answer ? <p className="qa-answer m-0 whitespace-pre-wrap break-words">{message.answer}</p> : null}

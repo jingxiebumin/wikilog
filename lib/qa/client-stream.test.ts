@@ -17,6 +17,14 @@ async function collect(value: Response) {
 }
 
 describe("browser Q&A SSE decoding", () => {
+  it("passes only allowed refusal codes on refused messages and accepts legacy messages without codes", async () => {
+    const refusal = { ...done, status: "refused", refusalReason: "invalid_citation" };
+    expect((await collect(response(frame(start) + frame(refusal)))).at(-1)).toEqual(refusal);
+    const legacy = { ...done, status: "refused" };
+    expect((await collect(response(frame(start) + frame(legacy)))).at(-1)).toEqual(legacy);
+    expect((await collect(response(frame(start) + frame({ ...legacy, refusalReason: "private-secret" })))).at(-1)).toEqual(legacy);
+    expect((await collect(response(frame(start) + frame({ ...done, refusalReason: "invalid_citation" })))).at(-1)).toEqual(done);
+  });
   it("handles UTF-8 and CRLF data split across packets and only returns safe protocol fields", async () => {
     const events = await collect(response(frame(start) + ':heartbeat\r\n\r\n' + frame({ type: "reasoning", state: "started", reasoning_content: "private" })
       + frame({ type: "delta", content: "安全增量" }) + frame(done)));

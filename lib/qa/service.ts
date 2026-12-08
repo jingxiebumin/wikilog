@@ -2,15 +2,17 @@ import "server-only";
 import { AuthError } from "@/lib/auth/errors";
 import type { Session } from "@/lib/auth/types";
 import { searchPublishedWikiPages } from "@/lib/wiki/service";
-import { logQaDiagnostic } from "./diagnostics";
+import { logQaDiagnostic, logQaRefusalDiagnostic } from "./diagnostics";
 import { QA_SETTINGS_DEFAULTS, QA_THINKING_MODES, type QaBusinessSettings } from "./settings";
 import type { DeepSeekSseChunk, QaStreamEvent } from "./sse";
 import { AnswerDeltaProjector, parseQaModelAnswer, QaStreamError } from "./model-answer";
 import { countQaQuestionChars } from "./question-length";
 import { normalizeQaSessionTitle } from "./session-title";
 import { estimateInputTokens, selectArticleEvidence } from "./retrieval";
+import type { QaRefusalReason } from "./refusal";
 
 export type QaThinkingMode = "disabled" | "enabled";
+export type { QaRefusalReason } from "./refusal";
 
 export type QaCitation = {
   id: string;
@@ -54,6 +56,7 @@ export type QaMessage = {
   question: string;
   answer: string | null;
   status: "queued" | "processing" | "succeeded" | "refused" | "failed" | "timed_out";
+  refusalReason?: QaRefusalReason | null;
   modelId: string | null;
   inputTokens: number | null;
   outputTokens: number | null;
@@ -82,6 +85,7 @@ export type QaRepository = {
     adminId: string;
     messageId: string;
     status: "succeeded" | "refused" | "failed" | "timed_out";
+    refusalReason?: QaRefusalReason;
     answer?: string;
     modelId?: string;
     sessionTitle?: string;
@@ -244,9 +248,10 @@ export function createQaService(input: {
         const followUp = !hasNewTechnicalName && (isFollowUp(input.question.trim()) || isVagueReference(input.question.trim()));
         if (!scopedSession?.articleScope && followUp && !conversationHistory.length) {
           const answer = "请补充所指文章或主题后再提问。";
-          await repository.settleQuestion({ adminId: admin.id, messageId: reservation.messageId, status: "refused", answer, modelId: selectedModel });
+          await repository.settleQuestion({ adminId: admin.id, messageId: reservation.messageId, status: "refused", refusalReason: "missing_reference", answer, modelId: selectedModel, inputTokens: 0, outputTokens: 0, signal });
           settled = true;
-          yield { type: "done", messageId: reservation.messageId, sessionId: reservation.sessionId, session: await repository.getSessionSummary?.(admin.id, reservation.sessionId), status: "refused", answer, citations: [], inputTokens: 0, outputTokens: 0 };
+          logQaRefusalDiagnostic("missing_reference", "context", runtime.settings.diagnosticLoggingEnabled);
+          yield { type: "done", messageId: reservation.messageId, sessionId: reservation.sessionId, session: await repository.getSessionSummary?.(admin.id, reservation.sessionId), status: "refused", refusalReason: "missing_reference", answer, citations: [], inputTokens: 0, outputTokens: 0 };
           return;
         }
         const scopedSource = scopedSession?.articleScope
@@ -254,9 +259,10 @@ export function createQaService(input: {
           : undefined;
         if (scopedSession?.articleScope && !scopedSource) {
           const answer = `当前范围文章《${scopedSession.articleScope.title}》已下架或删除，来源不可用。请切换为主题问答后重新提问。`;
-          await repository.settleQuestion({ adminId: admin.id, messageId: reservation.messageId, status: "refused", answer, modelId: selectedModel });
+          await repository.settleQuestion({ adminId: admin.id, messageId: reservation.messageId, status: "refused", refusalReason: "scoped_source_unavailable", answer, modelId: selectedModel, inputTokens: 0, outputTokens: 0, signal });
           settled = true;
-          yield { type: "done", messageId: reservation.messageId, sessionId: reservation.sessionId, session: await repository.getSessionSummary?.(admin.id, reservation.sessionId), status: "refused", answer, citations: [], inputTokens: 0, outputTokens: 0 };
+          logQaRefusalDiagnostic("scoped_source_unavailable", "context", runtime.settings.diagnosticLoggingEnabled);
+          yield { type: "done", messageId: reservation.messageId, sessionId: reservation.sessionId, session: await repository.getSessionSummary?.(admin.id, reservation.sessionId), status: "refused", refusalReason: "scoped_source_unavailable", answer, citations: [], inputTokens: 0, outputTokens: 0 };
           return;
         }
         const retrievalQuestion = !scopedSource && followUp && conversationHistory.length
@@ -303,10 +309,11 @@ export function createQaService(input: {
         while (sources.length && estimateContext() > maxInputTokens) sources = sources.slice(0, -1);
         signal?.throwIfAborted();
         if (sources.length === 0) {
-          const answer = "当前没有可供问答的已发布文章。";
-          await repository.settleQuestion({ adminId: admin.id, messageId: reservation.messageId, status: "refused", answer, modelId: selectedModel });
+          const answer = "未检索到相关的已发布文章材料，请补充更明确的文章或主题后再提问。";
+          await repository.settleQuestion({ adminId: admin.id, messageId: reservation.messageId, status: "refused", refusalReason: "no_retrieval_results", answer, modelId: selectedModel, inputTokens: 0, outputTokens: 0, signal });
           settled = true;
-          yield { type: "done", messageId: reservation.messageId, sessionId: reservation.sessionId, session: await repository.getSessionSummary?.(admin.id, reservation.sessionId), status: "refused", answer, citations: [], inputTokens: 0, outputTokens: 0 };
+          logQaRefusalDiagnostic("no_retrieval_results", "context", runtime.settings.diagnosticLoggingEnabled);
+          yield { type: "done", messageId: reservation.messageId, sessionId: reservation.sessionId, session: await repository.getSessionSummary?.(admin.id, reservation.sessionId), status: "refused", refusalReason: "no_retrieval_results", answer, citations: [], inputTokens: 0, outputTokens: 0 };
           return;
         }
         const projector = new AnswerDeltaProjector();
@@ -350,9 +357,15 @@ export function createQaService(input: {
             : [];
         });
         // An invented/invalid citation invalidates the whole factual answer.
-        const refused = parsed.refused || !parsed.evidence_supported || citations.length === 0 || citations.length !== parsed.citations.length;
+        const citationInvalid = parsed.citations.length > 0 && citations.length !== parsed.citations.length;
+        const refused = parsed.refused || !parsed.evidence_supported || citations.length === 0 || citationInvalid;
+        const refusalReason: QaRefusalReason = citationInvalid
+          ? "invalid_citation"
+          : parsed.refused || !parsed.evidence_supported ? "insufficient_evidence" : "invalid_citation";
         const answer = refused
-          ? scopedSession?.articleScope
+          ? refusalReason === "invalid_citation"
+            ? "回答引用校验未通过，无法核对本轮原文依据，请重新提问。"
+            : scopedSession?.articleScope
             ? `当前仅基于《${scopedSession.articleScope.title}》回答，文章证据不足。若要询问其他主题，请切换为主题问答。`
             : "现有已发布文章证据不足，无法回答。"
           : parsed.answer.trim();
@@ -363,15 +376,19 @@ export function createQaService(input: {
         const counted = await repository.settleQuestion({
           adminId: admin.id, messageId: reservation.messageId, status, answer, modelId: selectedModel,
           inputTokens, outputTokens, quotaDay: shanghaiDay(), citations: refused ? [] : citations,
+          ...(refused ? { refusalReason } : {}),
           dailySuccessLimit: runtime.settings.dailySuccessLimit, signal,
           sessionTitle: titleQuestion && !refused ? normalizeQaSessionTitle(parsed.session_title) : undefined,
         });
         settled = true;
         const sourcesChanged = counted === "sources_changed";
         const quotaRefused = status === "succeeded" && counted === false;
+        if (sourcesChanged) logQaRefusalDiagnostic("invalid_citation", "settlement", runtime.settings.diagnosticLoggingEnabled);
+        else if (refused) logQaRefusalDiagnostic(refusalReason, "model", runtime.settings.diagnosticLoggingEnabled);
         yield { type: "done", messageId: reservation.messageId, sessionId: reservation.sessionId,
           session: await repository.getSessionSummary?.(admin.id, reservation.sessionId),
           status: quotaRefused || sourcesChanged ? "refused" : status,
+          ...(sourcesChanged ? { refusalReason: "invalid_citation" as const } : quotaRefused ? {} : refused ? { refusalReason } : {}),
           answer: sourcesChanged ? "来源文章已发生变化，请重新提问。" : quotaRefused ? "今日成功回答次数已用完。" : answer,
           citations: quotaRefused || sourcesChanged || refused ? [] : citations, inputTokens, outputTokens };
       } catch (error) {

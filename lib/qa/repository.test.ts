@@ -29,8 +29,12 @@ vi.mock("@/lib/db", () => ({
 }));
 
 import { qaRepository } from "./repository";
-import { createQaService } from "./service";
+import { createQaService, type QaProvider } from "./service";
+import type { Session } from "@/lib/auth/types";
+import { QA_SETTINGS_DEFAULTS } from "./settings";
 import type { QaStreamEvent } from "./sse";
+import { createQaSseResponse } from "./stream-route";
+import { readQaStream } from "./client-stream";
 
 async function collect(events: AsyncIterable<QaStreamEvent>) {
   const result = [];
@@ -97,6 +101,96 @@ describe("Q&A repository", () => {
   afterEach(async () => {
     state.database = undefined;
     await database.close();
+  });
+
+  it("restores the same missing-reference refusal after SSE completion and session reload", async () => {
+    const service = createQaService({ repository: qaRepository, enabled: true, wikiSearch: async () => [], provider: {
+      async *stream() { throw new Error("A vague question must not invoke the provider"); },
+    } });
+    const admin = { id: adminId, role: "admin", status: "active", passwordResetRequired: false } as Session;
+    const response = await createQaSseResponse(service.askStream(admin, { question: "再解释一下" }));
+    const done = await collect(readQaStream(response, new AbortController().signal));
+    expect(done).toMatchObject({ type: "done", status: "refused", refusalReason: "missing_reference", inputTokens: 0, outputTokens: 0 });
+    if (done?.type !== "done") throw new Error("Expected a completed refusal");
+    const restored = await service.getSession(admin, done.sessionId);
+    expect(restored.messages[0]).toMatchObject({ status: done.status, answer: done.answer, refusalReason: done.refusalReason,
+      citations: [], inputTokens: done.inputTokens, outputTokens: done.outputTokens });
+  });
+
+  it("persists empty retrieval and unavailable article-scope reasons without invoking the provider or changing scope", async () => {
+    const admin = { id: adminId, role: "admin", status: "active", passwordResetRequired: false } as Session;
+    const stream = vi.fn<QaProvider["stream"]>(async function* () {
+      yield { content: JSON.stringify({ answer: "无法回答", refused: true, evidence_supported: false, citations: [] }) };
+      yield { finishReason: "stop", usage: { prompt_tokens: 8, completion_tokens: 2 } };
+    });
+    const service = createQaService({ repository: qaRepository, enabled: true, wikiSearch: async () => [], provider: { stream },
+      settings: { ...QA_SETTINGS_DEFAULTS, enabled: true, diagnosticLoggingEnabled: false } });
+    const empty = await collect(readQaStream(await createQaSseResponse(service.askStream(admin, { question: "QuantumXYZ 是什么？" })), new AbortController().signal));
+    expect(empty).toMatchObject({ type: "done", status: "refused", refusalReason: "no_retrieval_results" });
+    if (empty?.type !== "done") throw new Error("Expected empty-retrieval refusal");
+    expect((await service.getSession(admin, empty.sessionId)).messages[0]).toMatchObject({ answer: empty.answer, refusalReason: empty.refusalReason, inputTokens: 0, outputTokens: 0 });
+    expect(stream).not.toHaveBeenCalled();
+    const bound = await collect(service.askStream(admin, { articleId: articlePublicId, question: "这篇文章讲了什么" }));
+    if (bound?.type !== "done") throw new Error("Expected bound session");
+    await database.query("UPDATE articles SET archived_at = now()");
+    stream.mockClear();
+    const unavailable = await collect(readQaStream(await createQaSseResponse(service.askStream(admin, { sessionId: bound.sessionId, question: "再解释一下" })), new AbortController().signal));
+    expect(unavailable).toMatchObject({ type: "done", status: "refused", refusalReason: "scoped_source_unavailable" });
+    if (unavailable?.type !== "done") throw new Error("Expected unavailable-source refusal");
+    const restored = await service.getSession(admin, bound.sessionId);
+    expect(restored.articleScope).toMatchObject({ articleId: articlePublicId, available: false });
+    expect(restored.messages.at(-1)).toMatchObject({ answer: unavailable.answer, refusalReason: unavailable.refusalReason, inputTokens: 0, outputTokens: 0 });
+    expect(stream).not.toHaveBeenCalled();
+  });
+
+  it("keeps model refusals, citation failures, source rechecks and operational failures consistent through SSE and history without spending success quota", async () => {
+    const admin = { id: adminId, role: "admin", status: "active", passwordResetRequired: false } as Session;
+    const sessionId = await createSession();
+    type Scenario = "model_refused" | "unsupported" | "unknown_source" | "forged_quote" | "missing_citation" | "source_changed" | "provider_failed" | "timeout" | "incomplete" | "cancelled" | "success";
+    let scenario: Scenario = "success";
+    let abort = new AbortController();
+    const stream: QaProvider["stream"] = async function* () {
+      if (scenario === "provider_failed") throw new Error("private provider failure");
+      if (scenario === "timeout") throw new DOMException("private timeout", "TimeoutError");
+      const quote = "数据库事务保证状态变更的一致性。";
+      yield { content: JSON.stringify({ answer: "临时回答", refused: scenario === "model_refused", evidence_supported: scenario !== "unsupported",
+        citations: scenario === "missing_citation" ? [] : [{ sourceId: scenario === "unknown_source" ? "invented" : articleVersionId, quote: scenario === "forged_quote" ? "伪造原文" : quote }] }) };
+      if (scenario === "incomplete") return;
+      if (scenario === "source_changed") await database.query("UPDATE articles SET archived_at = now()");
+      if (scenario === "cancelled") abort.abort();
+      yield { finishReason: "stop", usage: { prompt_tokens: 12, completion_tokens: 4 } };
+    };
+    const service = createQaService({ repository: qaRepository, enabled: true, wikiSearch: async () => [], provider: { stream },
+      settings: { ...QA_SETTINGS_DEFAULTS, enabled: true, dailySuccessLimit: 1, diagnosticLoggingEnabled: false } });
+    const cases: Array<[Scenario, string, string | null]> = [
+      ["model_refused", "refused", "insufficient_evidence"], ["unsupported", "refused", "insufficient_evidence"],
+      ["unknown_source", "refused", "invalid_citation"], ["forged_quote", "refused", "invalid_citation"], ["missing_citation", "refused", "invalid_citation"],
+      ["source_changed", "refused", "invalid_citation"], ["provider_failed", "failed", null], ["timeout", "timed_out", null],
+      ["incomplete", "failed", null], ["cancelled", "failed", null],
+    ];
+    for (const [value, status, reason] of cases) {
+      scenario = value;
+      abort = new AbortController();
+      const events: QaStreamEvent[] = [];
+      const response = await createQaSseResponse(service.askStream(admin, { sessionId, question: "数据库事务保证什么？" }, abort.signal));
+      for await (const event of readQaStream(response, new AbortController().signal)) events.push(event);
+      const terminal = events.at(-1)!;
+      const saved = (await service.getSession(admin, sessionId)).messages.at(-1)!;
+      expect(saved, value).toMatchObject({ status, refusalReason: reason, citations: [] });
+      if (terminal.type === "done") {
+        expect(terminal, value).toMatchObject({ status, refusalReason: reason, answer: saved.answer, inputTokens: saved.inputTokens, outputTokens: saved.outputTokens });
+      } else {
+        expect(terminal.type, value).toBe(value === "cancelled" ? "cancelled" : "error");
+        expect(saved.answer, value).toBeNull();
+        expect(events.some((event) => event.type === "done"), value).toBe(false);
+      }
+      await database.query("UPDATE articles SET archived_at = NULL");
+    }
+    scenario = "success";
+    abort = new AbortController();
+    await expect(collect(service.askStream(admin, { sessionId, question: "数据库事务保证什么？" }))).resolves.toMatchObject({ status: "succeeded" });
+    await expect(collect(service.askStream(admin, { sessionId, question: "数据库事务保证什么？" }))).resolves.toMatchObject({ status: "refused", answer: "今日成功回答次数已用完。" });
+    expect((await service.getSession(admin, sessionId)).messages.at(-1)).toMatchObject({ status: "refused", refusalReason: null, citations: [] });
   });
 
   it("limits successful answers per admin and Shanghai day, while failed attempts release the slot", async () => {
