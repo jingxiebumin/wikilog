@@ -8,6 +8,7 @@ import type { DeepSeekSseChunk, QaStreamEvent } from "./sse";
 import { AnswerDeltaProjector, parseQaModelAnswer, QaStreamError } from "./model-answer";
 import { countQaQuestionChars } from "./question-length";
 import { normalizeQaSessionTitle } from "./session-title";
+import { estimateInputTokens, selectArticleEvidence } from "./retrieval";
 
 export type QaThinkingMode = "disabled" | "enabled";
 
@@ -21,7 +22,7 @@ export type QaCitation = {
   availability?: "current" | "changed" | "unavailable";
 };
 
-export type QaSource = Omit<QaCitation, "id" | "quote"> & { contentText: string };
+export type QaSource = Omit<QaCitation, "id" | "quote"> & { contentText: string; evidenceSegments?: string[] };
 
 export type QaWikiPage = {
   slug: string;
@@ -127,29 +128,45 @@ export function createQaService(input: {
   async function retrieveContext(question: string, settings: QaBusinessSettings) {
     const candidates = (await wikiSearch(question, settings.wikiMaxPages)).slice(0, settings.wikiMaxPages);
     const sourceIds = [...new Set(candidates.flatMap((page) => page.sources.map(({ articleVersionId }) => articleVersionId)))];
-    const findSources = (ids: string[]) => settings.articleExcerptMaxChars === 1600
-      ? repository.findPublishedSources(ids, question, settings.articleFallbackMaxSources)
-      : repository.findPublishedSources(ids, question, settings.articleFallbackMaxSources, settings.articleExcerptMaxChars);
-    const searchSources = () => settings.articleExcerptMaxChars === 1600
-      ? repository.searchPublishedSources(question, settings.articleFallbackMaxSources)
-      : repository.searchPublishedSources(question, settings.articleFallbackMaxSources, settings.articleExcerptMaxChars);
-    const retrievedSources = sourceIds.length
-      ? await findSources(sourceIds)
-      : [];
-    let sources = retrievedSources.slice(0, settings.articleFallbackMaxSources).map((source) => ({
-      ...source,
-      contentText: source.contentText.slice(0, settings.articleExcerptMaxChars),
-    }));
-    const currentSourceIds = new Set(sources.map(({ articleVersionId }) => articleVersionId));
-    let wikiPages = candidates
-      .filter((page) => page.sources.some(({ articleVersionId }) => currentSourceIds.has(articleVersionId)))
+    const linkedSources = sourceIds.length ? await repository.findPublishedSources(sourceIds, question, settings.articleFallbackMaxSources) : [];
+    const usableLinks = linkedSources.slice(0, settings.articleFallbackMaxSources);
+    const linkedIds = new Set(usableLinks.map(({ articleVersionId }) => articleVersionId));
+    let rawSources = usableLinks;
+    let wikiPages = candidates.filter((page) => page.sources.some(({ articleVersionId }) => linkedIds.has(articleVersionId)))
       .map(({ slug, title, body }) => ({ slug, title, body: body.slice(0, settings.wikiPageMaxChars) }));
-    if (wikiPages.length === 0 || sources.length === 0) {
+    if (!wikiPages.length || !rawSources.length) {
       wikiPages = [];
-      sources = (await searchSources())
-        .slice(0, settings.articleFallbackMaxSources)
-        .map((source) => ({ ...source, contentText: source.contentText.slice(0, settings.articleExcerptMaxChars) }));
+      rawSources = await repository.searchPublishedSources(question, settings.articleFallbackMaxSources);
     }
+    const seen = new Set<string>();
+    rawSources = rawSources.filter((source) => !seen.has(source.articleVersionId) && Boolean(seen.add(source.articleVersionId)))
+      .slice(0, settings.articleFallbackMaxSources);
+    const articleCharBudget = settings.articleTotalContextMaxChars ?? 24000;
+    const maxInputTokens = Math.max(1000, (settings.inputContextMaxTokens ?? 28000) - 4000);
+    const fixedProtocolTokenReserve = 1200;
+    const currentEstimate = (candidateSources: QaSource[], candidateWiki = wikiPages) =>
+      estimateInputTokens(JSON.stringify({ question, wikiPages: candidateWiki, sources: candidateSources.map(({ title, contentText }) => ({ title, contentText })) })) + fixedProtocolTokenReserve;
+    let remainingChars = articleCharBudget;
+    const sources: QaSource[] = [];
+    for (const source of rawSources) {
+      if (remainingChars <= 0) break;
+      const evidence = selectArticleEvidence(source, question, {
+        fullTextMaxChars: settings.articleFullTextMaxChars ?? 12000,
+        excerptMaxChars: settings.articleExcerptMaxChars,
+        remainingChars,
+      });
+      if (!evidence) continue;
+      const segments = evidence.split("\n\n⟦省略的原文片段⟧\n\n");
+      while (segments.length && currentEstimate([...sources, { ...source, contentText: segments.join("\n") }]) > maxInputTokens) {
+        segments.pop();
+      }
+      if (!segments.length) continue;
+      const contentText = segments.join("\n\n⟦省略的原文片段⟧\n\n");
+      sources.push({ ...source, contentText, evidenceSegments: segments });
+      remainingChars -= contentText.length;
+    }
+    while (wikiPages.length && currentEstimate(sources) > maxInputTokens) wikiPages.pop();
+    while (sources.length && currentEstimate(sources) > maxInputTokens) sources.pop();
     return { sources, wikiPages };
   }
 
@@ -198,7 +215,7 @@ export function createQaService(input: {
         const titleQuestion = reservation.titleQuestion;
         const scopedSession = await repository.getSessionSummary?.(admin.id, reservation.sessionId);
         const scopedSource = scopedSession?.articleScope
-          ? await repository.getScopedSource?.(admin.id, reservation.sessionId, runtime.settings.articleExcerptMaxChars)
+          ? await repository.getScopedSource?.(admin.id, reservation.sessionId, 1_000_000)
           : undefined;
         if (scopedSession?.articleScope && !scopedSource) {
           const answer = `当前范围文章《${scopedSession.articleScope.title}》已下架或删除，来源不可用。请切换为主题问答后重新提问。`;
@@ -208,7 +225,15 @@ export function createQaService(input: {
           return;
         }
         const { sources, wikiPages } = scopedSource
-          ? { sources: [scopedSource], wikiPages: [] as QaWikiPage[] }
+          ? (() => {
+            const evidence = selectArticleEvidence(scopedSource, input.question.trim(), {
+              fullTextMaxChars: runtime.settings.articleFullTextMaxChars ?? 12000,
+              excerptMaxChars: runtime.settings.articleExcerptMaxChars,
+              remainingChars: runtime.settings.articleTotalContextMaxChars ?? 24000,
+            });
+            const segments = evidence.split("\n\n⟦省略的原文片段⟧\n\n");
+            return { sources: evidence ? [{ ...scopedSource, contentText: evidence, evidenceSegments: segments }] : [], wikiPages: [] as QaWikiPage[] };
+          })()
           : await retrieveContext(input.question.trim(), runtime.settings);
         signal?.throwIfAborted();
         if (sources.length === 0) {
@@ -254,7 +279,7 @@ export function createQaService(input: {
         const citations = parsed.citations.flatMap(({ sourceId, quote: rawQuote }) => {
           const source = byId.get(sourceId);
           const quote = rawQuote.trim();
-          return source && quote && source.contentText.includes(quote)
+          return source && quote && (source.evidenceSegments ?? [source.contentText]).some((segment) => segment.includes(quote))
             ? [{ articleVersionId: source.articleVersionId, slug: source.slug, title: source.title, url: source.url, quote }]
             : [];
         });

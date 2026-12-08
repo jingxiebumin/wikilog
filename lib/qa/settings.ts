@@ -19,6 +19,9 @@ export const QA_SETTINGS_DEFAULTS = {
   articleFallbackMaxSources: 5,
   wikiPageMaxChars: 4000,
   articleExcerptMaxChars: 1600,
+  articleFullTextMaxChars: 12000,
+  articleTotalContextMaxChars: 24000,
+  inputContextMaxTokens: 28000,
   defaultModelId: "deepseek-chat",
 };
 
@@ -33,6 +36,9 @@ export type QaBusinessSettings = {
   articleFallbackMaxSources: number;
   wikiPageMaxChars: number;
   articleExcerptMaxChars: number;
+  articleFullTextMaxChars: number;
+  articleTotalContextMaxChars: number;
+  inputContextMaxTokens: number;
   defaultModelId: string;
   updatedAt?: string;
   updatedBy?: string | null;
@@ -111,6 +117,9 @@ export function toQaBusinessSettings(row: QaSettingsRow): QaBusinessSettings {
     articleFallbackMaxSources: row.articleFallbackMaxSources,
     wikiPageMaxChars: row.wikiPageMaxChars,
     articleExcerptMaxChars: row.articleExcerptMaxChars,
+    articleFullTextMaxChars: row.articleFullTextMaxChars,
+    articleTotalContextMaxChars: row.articleTotalContextMaxChars,
+    inputContextMaxTokens: row.inputContextMaxTokens,
     defaultModelId: row.defaultModelId,
     updatedAt: row.updatedAt,
     updatedBy: row.updatedBy,

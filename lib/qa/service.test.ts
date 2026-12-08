@@ -147,7 +147,7 @@ describe("streaming admin Q&A service boundaries", () => {
     expect(context.wikiPages).toHaveLength(3);
     expect(context.wikiPages.every(({ body }) => body.length === 4000)).toBe(true);
     expect(context.sources).toHaveLength(5);
-    expect(context.sources.every(({ contentText }) => contentText.length === 1600)).toBe(true);
+    expect(context.sources.every(({ contentText }) => contentText.length === 2000)).toBe(true);
   });
 
   it("falls back to articles when Wiki has no valid current sources, and refuses when both searches are empty", async () => {
@@ -155,11 +155,34 @@ describe("streaming admin Q&A service boundaries", () => {
     wikiSearch.mockResolvedValue([{ slug: "old", title: "旧主题", body: "正文", sources: [{ articleVersionId: "old-version" }] }]);
     vi.mocked(repository.findPublishedSources).mockResolvedValue([]);
     expect((await collect(service.askStream(admin, { question: "问题" }))).at(-1)).toMatchObject({ type: "done", status: "succeeded" });
-    expect(stream).toHaveBeenCalledWith(expect.objectContaining({ wikiPages: [], sources: [source] }));
+    expect(stream).toHaveBeenCalledWith(expect.objectContaining({ wikiPages: [], sources: [{ ...source, evidenceSegments: [source.contentText] }] }));
     stream.mockClear();
     vi.mocked(repository.searchPublishedSources).mockResolvedValue([]);
     expect((await collect(service.askStream(admin, { question: "没有证据" }))).at(-1)).toMatchObject({ type: "done", status: "refused", citations: [] });
     expect(stream).not.toHaveBeenCalled();
+  });
+
+  it("deduplicates articles, selects separate long passages within total budgets, and rejects cross-passage citations", async () => {
+    const settings = { ...QA_SETTINGS_DEFAULTS, enabled: true, articleFullTextMaxChars: 1000, articleExcerptMaxChars: 80, articleTotalContextMaxChars: 2200, inputContextMaxTokens: 12000 };
+    const { service, repository, stream, wikiSearch } = fixture({ settings });
+    wikiSearch.mockResolvedValue([{ slug: "docker", title: "Docker", body: "容器主题", sources: [{ articleVersionId: "long-a" }, { articleVersionId: "long-a" }, { articleVersionId: "long-b" }] }]);
+    const contentText = ["Docker 第一段提供容器定义。", "无关资料。".repeat(200), "Docker 最后一段总结用途。"].join("\n\n");
+    vi.mocked(repository.findPublishedSources).mockResolvedValue([
+      { ...source, articleVersionId: "long-a", contentText },
+      { ...source, articleVersionId: "long-a", contentText },
+      { ...source, articleVersionId: "long-b", contentText },
+    ]);
+    stream.mockImplementation(async function* () {
+      yield { content: JSON.stringify({ answer: "不应接受跨段引用。", refused: false, evidence_supported: true, citations: [{ sourceId: "long-a", quote: "Docker 第一段提供容器定义。⟦省略的原文片段⟧Docker 最后一段总结用途。" }] }) };
+      yield { finishReason: "stop", usage: { prompt_tokens: 12, completion_tokens: 4 } };
+    });
+    const result = await collect(service.askStream(admin, { question: "Docker" }));
+    const sent = stream.mock.calls[0][0].sources;
+    expect(sent).toHaveLength(2);
+    expect(sent.every((item) => item.contentText.length <= 2200)).toBe(true);
+    expect(sent.every((item) => item.evidenceSegments?.length === 2)).toBe(true);
+    expect(sent.every((item) => item.contentText.length < 1000)).toBe(true);
+    expect(result.at(-1)).toMatchObject({ type: "done", status: "refused", citations: [] });
   });
 
   it("applies saved context, timeout, question and quota settings and the saved default model", async () => {
@@ -170,8 +193,8 @@ describe("streaming admin Q&A service boundaries", () => {
       yield { finishReason: "stop", usage: { prompt_tokens: 2, completion_tokens: 3 } };
     });
     await collect(service.askStream(admin, { question: "短问题" }));
-    expect(repository.findPublishedSources).toHaveBeenCalledWith(["version"], "短问题", 1, 13);
-    expect(stream).toHaveBeenCalledWith(expect.objectContaining({ modelId: "deepseek-reasoner", timeoutMs: 7000, sources: [{ ...source, contentText: source.contentText.slice(0, 13) }] }));
+    expect(repository.findPublishedSources).toHaveBeenCalledWith(["version"], "短问题", 1);
+    expect(stream).toHaveBeenCalledWith(expect.objectContaining({ modelId: "deepseek-reasoner", timeoutMs: 7000, sources: [{ ...source, contentText: source.contentText, evidenceSegments: [source.contentText] }] }));
     expect(stream.mock.calls[0][0].wikiPages[0].body).toHaveLength(11);
     expect(repository.settleQuestion).toHaveBeenCalledWith(expect.objectContaining({ dailySuccessLimit: 2 }));
   });

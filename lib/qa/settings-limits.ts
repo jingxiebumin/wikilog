@@ -7,4 +7,7 @@ export const QA_SETTINGS_LIMITS = {
   articleFallbackMaxSources: [1, 20],
   wikiPageMaxChars: [1, 20000],
   articleExcerptMaxChars: [1, 10000],
+  articleFullTextMaxChars: [1000, 20000],
+  articleTotalContextMaxChars: [1000, 60000],
+  inputContextMaxTokens: [8000, 64000],
 } as const;

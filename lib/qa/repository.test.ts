@@ -281,7 +281,7 @@ describe("Q&A repository", () => {
     expect(session?.messages.map(({ thinkingMode }) => thinkingMode)).toEqual(["disabled", "enabled"]);
   });
 
-  it("returns only matching current article versions with bounded text excerpts", async () => {
+  it("returns matching current article versions with complete source text for context selection", async () => {
     const category = await database.query<{ id: string }>("SELECT id FROM categories WHERE slug = 'engineering'");
     const irrelevantArticle = await database.query<{ id: string }>(`
       INSERT INTO articles (slug, category_id, created_by, updated_by)
@@ -303,7 +303,9 @@ describe("Q&A repository", () => {
       contentText: "数据库事务保证状态变更的一致性。",
     });
     expect(related[0].contentText.length).toBeLessThanOrEqual(1600);
-    await expect(qaRepository.findPublishedSources([irrelevantVersion.rows[0].id], "事务", 5)).resolves.toEqual([]);
+    await expect(qaRepository.findPublishedSources([irrelevantVersion.rows[0].id], "事务", 5)).resolves.toMatchObject([
+      { articleVersionId: irrelevantVersion.rows[0].id, title: "索引" },
+    ]);
     await expect(qaRepository.findPublishedSources([articleVersionId], "事务", 5)).resolves.toMatchObject([
       { articleVersionId, contentText: "数据库事务保证状态变更的一致性。" },
     ]);
@@ -604,6 +606,51 @@ describe("Q&A repository", () => {
     expect(messages.rows[0].status).toBe("failed");
     expect(messages.rows.filter(({ status }) => status === "succeeded")).toHaveLength(5);
     expect(messages.rows.filter(({ status }) => status === "refused")).toHaveLength(2);
+  });
+
+  it("retrieves title-only English technical names and sends a linked short article in full through the service", async () => {
+    const category = await database.query<{ id: string }>("SELECT id FROM categories LIMIT 1");
+    const article = await database.query<{ id: string; public_id: string }>(
+      "INSERT INTO articles (slug, category_id, created_by, updated_by) VALUES ('docker-title-only', $1, $2, $2) RETURNING id, public_id",
+      [category.rows[0].id, adminId],
+    );
+    const body = "容器平台可以隔离应用运行环境。\n\n镜像用于分发应用。";
+    const version = await database.query<{ id: string }>(`
+      INSERT INTO article_versions (article_id, version_number, status, title, summary, content_text, cover, read_minutes, published_at, created_by, updated_by)
+      VALUES ($1, 1, 'published', 'Docker 容器技术', '容器文章', $2, 'content', 1, '2026-11-15', $3, $3) RETURNING id
+    `, [article.rows[0].id, body, adminId]);
+    await database.query("UPDATE articles SET current_published_version_id = $2 WHERE id = $1", [article.rows[0].id, version.rows[0].id]);
+    await expect(qaRepository.searchPublishedSources("Docker 是什么", 5)).resolves.toMatchObject([
+      { articleVersionId: version.rows[0].id, title: "Docker 容器技术", contentText: body },
+    ]);
+
+    const sessionId = await createSession();
+    let sentSources: Array<{ articleVersionId: string; contentText: string }> = [];
+    const service = createQaService({ repository: qaRepository, enabled: true, wikiSearch: async () => [], modelId: "test-model", provider: {
+      async *stream({ sources }) {
+        sentSources = sources;
+        yield { content: JSON.stringify({ answer: "Docker 原文说明了容器平台。", refused: false, evidence_supported: true, citations: [{ sourceId: version.rows[0].id, quote: "容器平台可以隔离应用运行环境。" }] }) };
+        yield { finishReason: "stop", usage: { prompt_tokens: 12, completion_tokens: 4 } };
+      },
+    } });
+    const admin = { id: adminId, email: "admin@example.test", displayName: "Admin", role: "admin" as const, status: "active" as const, passwordResetRequired: false, sessionId: "session", expiresAt: new Date() };
+    await expect(collect(service.askStream(admin, { sessionId, question: "Docker 是什么？" }))).resolves.toMatchObject({ status: "succeeded" });
+    expect(sentSources).toMatchObject([{ articleVersionId: version.rows[0].id, contentText: body }]);
+  });
+
+  it("allows a valid linked article into a Wiki topic answer without a literal question match", async () => {
+    const sessionId = await createSession();
+    let sentSources: Array<{ articleVersionId: string; contentText: string }> = [];
+    const service = createQaService({ repository: qaRepository, enabled: true, wikiSearch: async () => [{ slug: "transactions", title: "数据库事务", body: "事务保证原子性。", sources: [{ articleVersionId }] }], modelId: "test-model", provider: {
+      async *stream({ sources }) {
+        sentSources = sources;
+        yield { content: JSON.stringify({ answer: "事务保证一致性。", refused: false, evidence_supported: true, citations: [{ sourceId: articleVersionId, quote: "数据库事务保证状态变更的一致性。" }] }) };
+        yield { finishReason: "stop", usage: { prompt_tokens: 12, completion_tokens: 4 } };
+      },
+    } });
+    const admin = { id: adminId, email: "admin@example.test", displayName: "Admin", role: "admin" as const, status: "active" as const, passwordResetRequired: false, sessionId: "session", expiresAt: new Date() };
+    await expect(collect(service.askStream(admin, { sessionId, question: "事务是什么？" }))).resolves.toMatchObject({ status: "succeeded" });
+    expect(sentSources).toMatchObject([{ articleVersionId, contentText: "数据库事务保证状态变更的一致性。" }]);
   });
 
   it("does not hold a database transaction while a provider call is pending", async () => {

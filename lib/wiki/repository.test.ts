@@ -22,6 +22,7 @@ import {
   mergeWikiPages,
   publishWikiPageVersion,
   saveWikiPageDraft,
+  searchPublishedWikiPages,
 } from "./repository";
 
 describe("Wiki repository", () => {
@@ -91,6 +92,18 @@ describe("Wiki repository", () => {
       body: "事务保证一组变更的原子性。",
       sources: [{ articleVersionId: sourceArticleVersionId, articleSlug: "7699320318288494630" }],
     });
+  });
+
+  it("matches a technical topic without requiring the question sentence in the Wiki text", async () => {
+    const docker = await saveWikiPageDraft({ slug: "docker", title: "Docker 容器技术", body: "容器用于隔离应用。", sourceArticleVersionIds: [sourceArticleVersionId], relatedSlugs: [] }, adminId);
+    const deploy = await saveWikiPageDraft({ slug: "docker-deploy", title: "容器部署", body: "Docker 可用于生产部署。", sourceArticleVersionIds: [secondArticleVersionId], relatedSlugs: [] }, adminId);
+    await publishWikiPageVersion(docker.pageId, docker.versionId, adminId);
+    await publishWikiPageVersion(deploy.pageId, deploy.versionId, adminId);
+    await expect(searchPublishedWikiPages("Docker 是什么", 5)).resolves.toMatchObject([
+      { slug: "docker", title: "Docker 容器技术" },
+      { slug: "docker-deploy", title: "容器部署" },
+    ]);
+    await expect(searchPublishedWikiPages("这篇文章讲了什么，再解释一下", 5)).resolves.toEqual([]);
   });
 
   it("overwrites the single draft and does not retain old Wiki正文 versions", async () => {

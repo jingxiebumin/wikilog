@@ -1,6 +1,7 @@
 import "server-only";
 import type { PoolClient, QueryResultRow } from "pg";
 import { pool } from "@/lib/db";
+import { rankRelatedText } from "@/lib/qa/retrieval";
 import type { WikiGenerationJob, WikiGenerationCandidate } from "./generation";
 
 type Database = NonNullable<typeof pool>;
@@ -177,20 +178,17 @@ export async function findPublishedWikiPage(slug: string): Promise<PublishedWiki
 }
 
 export async function searchPublishedWikiPages(query: string, limit = 5): Promise<PublishedWikiPage[]> {
-  const normalizedQuery = query.trim();
-  if (!normalizedQuery) return [];
+  if (!query.trim()) return [];
   const boundedLimit = Math.max(1, Math.min(Math.floor(limit), 20));
-  const result = await database().query<{ slug: string } & QueryResultRow>(`
-    SELECT page.slug
+  const result = await database().query<{ slug: string; title: string; body: string } & QueryResultRow>(`
+    SELECT page.slug, page_version.title, page_version.body
     FROM wiki_pages page
     JOIN wiki_page_versions page_version ON page_version.id = page.current_published_version_id
       AND page_version.page_id = page.id AND page_version.status = 'published' AND page_version.del_flag = false
     WHERE page.state = 'active' AND page.del_flag = false AND ${validPublishedSource("page_version")}
-      AND position(lower($1) IN lower(page_version.title || ' ' || page_version.body)) > 0
-    ORDER BY (position(lower($1) IN lower(page_version.title)) > 0) DESC, page_version.title, page.slug
-    LIMIT $2
-  `, [normalizedQuery, boundedLimit]);
-  const pages = await Promise.all(result.rows.map(({ slug }) => publicPageBySlug(slug)));
+  `);
+  const ranked = rankRelatedText(result.rows.map((row) => ({ ...row, stableKey: row.slug })), query).slice(0, boundedLimit);
+  const pages = await Promise.all(ranked.map(({ slug }) => publicPageBySlug(slug)));
   return pages.filter((page): page is PublishedWikiPage => page !== undefined);
 }
 

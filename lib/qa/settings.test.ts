@@ -36,8 +36,8 @@ describe("AI Q&A settings", () => {
   afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); state.database = undefined; await database.close(); });
 
   it("creates one secure default row and enforces singleton", async () => {
-    const row = await database.query("SELECT enabled, daily_success_limit, question_max_chars, answer_max_chars, request_timeout_seconds, wiki_max_pages, article_fallback_max_sources, wiki_page_max_chars, article_excerpt_max_chars, default_model_id, default_thinking_mode, diagnostic_logging_enabled FROM ai_qa_settings");
-    expect(row.rows).toEqual([{ enabled: false, daily_success_limit: 5, question_max_chars: 2000, answer_max_chars: 800, request_timeout_seconds: 60, wiki_max_pages: 3, article_fallback_max_sources: 5, wiki_page_max_chars: 4000, article_excerpt_max_chars: 1600, default_model_id: "deepseek-chat", default_thinking_mode: "disabled", diagnostic_logging_enabled: true }]);
+    const row = await database.query("SELECT enabled, daily_success_limit, question_max_chars, answer_max_chars, request_timeout_seconds, wiki_max_pages, article_fallback_max_sources, wiki_page_max_chars, article_excerpt_max_chars, article_full_text_max_chars, article_total_context_max_chars, input_context_max_tokens, default_model_id, default_thinking_mode, diagnostic_logging_enabled FROM ai_qa_settings");
+    expect(row.rows).toEqual([{ enabled: false, daily_success_limit: 5, question_max_chars: 2000, answer_max_chars: 800, request_timeout_seconds: 60, wiki_max_pages: 3, article_fallback_max_sources: 5, wiki_page_max_chars: 4000, article_excerpt_max_chars: 1600, article_full_text_max_chars: 12000, article_total_context_max_chars: 24000, input_context_max_tokens: 28000, default_model_id: "deepseek-chat", default_thinking_mode: "disabled", diagnostic_logging_enabled: true }]);
     await expect(database.query("INSERT INTO ai_qa_settings DEFAULT VALUES")).rejects.toThrow();
   });
 
@@ -75,6 +75,7 @@ describe("AI Q&A settings", () => {
       { defaultThinkingMode: "auto" }, { dailySuccessLimit: 0 }, { dailySuccessLimit: 101 },
       { questionMaxChars: 10001 }, { requestTimeoutSeconds: 301 }, { wikiMaxPages: 21 },
       { articleFallbackMaxSources: 0 }, { wikiPageMaxChars: 20001 }, { articleExcerptMaxChars: 10001 },
+      { articleFullTextMaxChars: 999 }, { articleTotalContextMaxChars: 60001 }, { inputContextMaxTokens: 7999 },
       { dailySuccessLimit: 1.5 }, { questionMaxChars: [2000] }, { requestTimeoutSeconds: "" },
       { defaultModelId: "arbitrary-model" }, { defaultModelId: {} }, { reset: 1 },
       { reset: true, enabled: true }, { apiKey: "secret" }, { answerMaxChars: 800 }, { max_tokens: 1024 },
@@ -116,7 +117,7 @@ describe("AI Q&A settings", () => {
     // Settings remain operable when the deployment gates disable Q&A; reset picks an allowed model.
     const { getAdminQaSettingsView, updateQaSettings, resetQaSettings } = await import("./settings");
     const session = { id: "00000000-0000-4000-8000-000000000001", role: "admin", status: "active", passwordResetRequired: false } as import("@/lib/auth/types").Session;
-    expect(await resetQaSettings(session)).toMatchObject({ defaultModelId: "deepseek-reasoner", enabled: false });
+    expect(await resetQaSettings(session)).toMatchObject({ defaultModelId: "deepseek-reasoner", enabled: false, articleFullTextMaxChars: 12000, articleTotalContextMaxChars: 24000, inputContextMaxTokens: 28000 });
     for (const badSession of [undefined, { ...session, role: "reader" }, { ...session, status: "disabled" }, { ...session, passwordResetRequired: true }]) {
       await expect(getAdminQaSettingsView(badSession as never)).rejects.toMatchObject({ code: badSession ? "FORBIDDEN" : "UNAUTHENTICATED" });
       await expect(updateQaSettings(badSession as never, { enabled: true })).rejects.toBeDefined();

@@ -5,6 +5,7 @@ import { pool } from "@/lib/db";
 import type { QaCitation, QaMessage, QaRepository, QaSession, QaSource, QaThinkingMode } from "./service";
 import { QA_SETTINGS_LIMITS } from "./settings-limits";
 import { fallbackQaSessionTitle, normalizeQaSessionTitle } from "./session-title";
+import { normalizeRetrievalQuery, rankRelatedText } from "./retrieval";
 
 type Db = NonNullable<typeof pool>;
 type MessageRow = QueryResultRow & {
@@ -27,54 +28,36 @@ const database = (): Db => {
 const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 
-function searchTerms(query: string): string[] {
-  const normalized = query.toLocaleLowerCase("zh-CN")
-    .replace(/什么|哪些|如何|怎么|为什么|是否|能否|请|介绍|说明|描述|解释|文章|内容|什么|的|是|和|与|吗|呢|？|\?/gu, "");
-  const terms = new Set<string>();
-  for (const token of normalized.match(/[\p{Script=Han}]+|[a-z0-9_]+/giu) ?? []) {
-    if (/^[\p{Script=Han}]+$/u.test(token)) {
-      const chars = Array.from(token);
-      if (chars.length === 1) terms.add(chars[0]);
-      for (let index = 0; index < chars.length - 1; index += 1) terms.add(chars.slice(index, index + 2).join(""));
-    } else {
-      terms.add(token);
-    }
-  }
-  return [...terms].slice(0, 12);
-}
-
-function sourceSearchQuery(onlyIds: boolean, maxCharacters: number) {
-  return `
-    SELECT v.id AS "articleVersionId", a.public_id AS slug, v.title,
-      '/articles/' || a.public_id AS url,
-      substring(v.content_text FROM greatest(position(lower(matched_source.term) IN lower(v.content_text)) - 400, 1) FOR ${Math.max(1, Math.min(Math.floor(maxCharacters), 10000))}) AS "contentText"
-    FROM articles a
-    JOIN article_versions v ON v.id = a.current_published_version_id AND v.article_id = a.id
-    JOIN categories c ON c.id = a.category_id AND c.del_flag = false
-    CROSS JOIN LATERAL (
-      SELECT term, count(*) OVER () AS relevance
-      FROM unnest($1::text[]) AS terms(term)
-      WHERE position(lower(term) IN lower(v.content_text)) > 0
-      ORDER BY position(lower(term) IN lower(v.title)) DESC, length(term) DESC
-      LIMIT 1
-    ) matched_source
-    WHERE v.status = 'published' AND v.del_flag = false
-      AND a.archived_at IS NULL AND a.deleted_at IS NULL AND a.del_flag = false
-      AND ${onlyIds ? "v.id = ANY($2::uuid[])" : "true"}
-    ORDER BY position(lower(matched_source.term) IN lower(v.title)) DESC,
-      matched_source.relevance DESC, v.published_at DESC, v.created_at DESC
-    LIMIT $${onlyIds ? 3 : 2}
-  `;
-}
-
-async function findRelevantPublishedSources(query: string, limit: number, articleVersionIds?: string[], maxCharacters = 1600): Promise<QaSource[]> {
-  const terms = searchTerms(query);
-  if (terms.length === 0 || (articleVersionIds && articleVersionIds.length === 0)) return [];
+async function findRelevantPublishedSources(query: string, limit: number, articleVersionIds?: string[], _maxCharacters = 1600): Promise<QaSource[]> {
+  void _maxCharacters;
+  const terms = normalizeRetrievalQuery(query);
+  if ((!terms.length && !articleVersionIds) || (articleVersionIds && articleVersionIds.length === 0)) return [];
   const boundedLimit = Math.max(1, Math.min(Math.floor(limit), 20));
   const result = articleVersionIds
-    ? await database().query<QueryResultRow & QaSource>(sourceSearchQuery(true, maxCharacters), [terms, [...new Set(articleVersionIds)], boundedLimit])
-    : await database().query<QueryResultRow & QaSource>(sourceSearchQuery(false, maxCharacters), [terms, boundedLimit]);
-  return result.rows;
+    ? await database().query<QueryResultRow & QaSource>(`
+      SELECT v.id AS "articleVersionId", a.public_id AS slug, v.title, '/articles/' || a.public_id AS url, v.content_text AS "contentText"
+      FROM unnest($1::uuid[]) WITH ORDINALITY requested(id, ordering)
+      JOIN article_versions v ON v.id = requested.id AND v.status = 'published' AND v.del_flag = false
+      JOIN articles a ON a.id = v.article_id AND a.current_published_version_id = v.id AND a.del_flag = false AND a.archived_at IS NULL AND a.deleted_at IS NULL
+      JOIN categories c ON c.id = a.category_id AND c.del_flag = false
+      ORDER BY requested.ordering LIMIT $2
+    `, [[...new Set(articleVersionIds)], boundedLimit])
+    : await database().query<QueryResultRow & QaSource>(`
+      SELECT v.id AS "articleVersionId", a.public_id AS slug, v.title, '/articles/' || a.public_id AS url, v.content_text AS "contentText",
+        (SELECT count(*) FROM unnest($1::text[]) term WHERE position(lower(term) IN lower(v.title)) > 0) AS title_hits,
+        (SELECT count(*) FROM unnest($1::text[]) term WHERE position(lower(term) IN lower(v.content_text)) > 0) AS body_hits
+      FROM articles a
+      JOIN article_versions v ON v.id = a.current_published_version_id AND v.article_id = a.id
+      JOIN categories c ON c.id = a.category_id AND c.del_flag = false
+      WHERE v.status = 'published' AND v.del_flag = false AND a.archived_at IS NULL AND a.deleted_at IS NULL AND a.del_flag = false
+        AND (EXISTS (SELECT 1 FROM unnest($1::text[]) term WHERE position(lower(term) IN lower(v.title)) > 0)
+          OR EXISTS (SELECT 1 FROM unnest($1::text[]) term WHERE position(lower(term) IN lower(v.content_text)) > 0))
+      ORDER BY title_hits DESC, body_hits DESC, v.published_at DESC, v.created_at DESC, v.id
+      LIMIT 100
+    `, [terms]);
+  if (articleVersionIds) return result.rows;
+  return rankRelatedText(result.rows.map((row) => ({ ...row, body: row.contentText, stableKey: row.articleVersionId })), query)
+    .slice(0, boundedLimit).map(({ articleVersionId, slug, title, url, contentText }) => ({ articleVersionId, slug, title, url, contentText }));
 }
 
 async function expireStaleQuestions(client: PoolClient, adminId: string): Promise<void> {
@@ -222,7 +205,7 @@ export const qaRepository: QaRepository = {
   },
 
   async getScopedSource(adminId, sessionId, maxCharacters = 1600) {
-    const bounded = Math.max(1, Math.min(Math.floor(maxCharacters), 10_000));
+    const bounded = Math.max(1, Math.min(Math.floor(maxCharacters), 1_000_000));
     const result = await database().query<QueryResultRow & QaSource>(`
       SELECT v.id AS "articleVersionId", a.public_id AS slug, v.title,
         '/articles/' || a.public_id AS url,
