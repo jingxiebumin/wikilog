@@ -1,6 +1,6 @@
 export type RankedText = { title: string; body: string; stableKey: string };
 
-const QUESTION_WORDS = /什么|哪些|如何|怎么|为什么|是否|能否|请问|请|介绍|说明|描述|解释|文章|内容|这篇|一下|是什么|讲了|吗|呢/giu;
+const QUESTION_WORDS = /没理解|不理解|再解释|继续说|具体说说|什么|哪些|如何|怎么|为什么|是否|能否|请问|请|介绍|说明|描述|解释|文章|内容|这篇|一下|是什么|讲了|吗|呢/giu;
 
 /** Deterministic lexical terms: Latin technology names stay whole; Chinese uses overlapping bigrams. */
 export function normalizeRetrievalQuery(query: string): string[] {

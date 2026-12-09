@@ -212,3 +212,31 @@ PGlite 的单连接事务串行化不作为此项通过依据。
 - 在显式配置的本地独立 `QA_TEST_DATABASE_URL` 执行 `lib/qa/postgres-acceptance.test.ts` 的 4 项多连接用例，并确认 `qa_acceptance_*` 临时 schema 清理为 0；本轮无连接配置，不能沿用 12 月 5 日的通过结果替代新代码验证。
 - 在目标环境验证迁移顺序/旧数据保留、权限三角色（未登录/reader/admin）、会话刷新与隔离、SSE 代理缓冲和断线取消、超时、来源生成中变化、成功配额并发结算、数据库诊断开关及脱敏。
 - 正式启用与部署继续由负责人另行操作；本任务未进行这些操作，未宣称生产或准确率验收通过。
+
+## Issue 03：上下文问题后续修复（2026-12-08）
+
+完成 Issue 03 后的复核发现文章定向长文追问会以“再解释一下”重新选段，空检索词令证据退回文章开头；历史 `changed`/`unavailable` 引用虽标记失效，quote 仍会进入模型请求。此次仅修改 `lib/qa/service.ts`、`lib/qa/retrieval.ts`、`lib/qa/deepseek.ts`、对应 service/retrieval/provider 测试及 Issue 03/本验收记录。
+
+- 文章定向会话每轮重新读取当前有效文章版本。当前问题为追问且没有有效检索词时，服务端从最近成功问答向更早记录回溯，选取最近一条含有效检索词的问题作为 evidence query，再在当前版本正文重新选择片段。检索规范化会去掉“没理解”“再解释”等追问套话，避免残留泛词。明确新主题仍使用当前问题。
+- 找不到任何有效历史主题问题时，限定在绑定文章正文上用确定性的 `selectArticleEvidence` 回退；它按固定正文顺序选择片段，不调用 Wiki 或全库文章检索。范围来源不可用仍以 `scoped_source_unavailable` 拒答。
+- 历史问题和回答继续作为指代背景。只有 availability 明确为 `current` 的历史引用保留引用元数据与 quote；`changed`、`unavailable` 和 availability 缺失的引用不进入 conversationHistory。DeepSeek 请求序列化再次执行 current 过滤。
+- 指代追问将历史引用文章 ID 交给 `findCurrentSourcesForHistory`，只把可重新获取的当前有效版本加入本轮 sources。下架、删除或无有效版本的文章从本轮证据移除；旧引用 quote 不作为替代证据。当前事实仍依赖本轮来源及最终引用校验。
+
+新增测试覆盖文章中间章节追问、版本更新后重选当前正文、追问套话无检索词、无有效历史主题时的稳定范围内回退、current/changed/unavailable/缺失状态混合引用、历史问答背景保留、`findCurrentSourcesForHistory` 当前来源重读、失效来源缺失时拒答，以及 provider 请求体中不含失效或未知状态 quote。
+
+| 验证 | 结果 |
+| --- | --- |
+| TDD 红测 | `npm test -- --run lib/qa/service.test.ts lib/qa/deepseek.test.ts` 首次运行 4 项新断言失败，分别暴露旧开头片段与失效 quote 进入请求；修复后聚焦回归通过 |
+| 聚焦回归 | service、DeepSeek provider、retrieval、repository 共 4 个测试文件，87 项通过 |
+| `npm test` | 63 个测试文件通过、1 个跳过；438 passed、4 skipped |
+| `npm run lint` | 通过 |
+| `npm run typecheck` | 通过 |
+| `npm run build` | 通过，生产编译、TypeScript 检查和 21 个静态页面生成完成 |
+| `git diff --check` | 通过 |
+
+尚未执行的验收项：
+
+- 原生 PostgreSQL 多连接队列/配额验收；完整测试中的 4 项数据库专用用例按配置跳过。
+- 真实 DeepSeek 回答质量和语义引用支持人工验收；本任务没有调用真实供应商。
+- 目标环境迁移、权限、会话隔离、SSE 缓冲/断线取消、超时、来源变化及并发结算人工验收。
+- 正式启用与部署仍由负责人另行操作；本任务未部署、未修改问答启用开关。

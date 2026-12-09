@@ -8,7 +8,7 @@ import type { DeepSeekSseChunk, QaStreamEvent } from "./sse";
 import { AnswerDeltaProjector, parseQaModelAnswer, QaStreamError } from "./model-answer";
 import { countQaQuestionChars } from "./question-length";
 import { normalizeQaSessionTitle } from "./session-title";
-import { estimateInputTokens, selectArticleEvidence } from "./retrieval";
+import { estimateInputTokens, normalizeRetrievalQuery, selectArticleEvidence } from "./retrieval";
 import type { QaRefusalReason } from "./refusal";
 
 export type QaThinkingMode = "disabled" | "enabled";
@@ -183,7 +183,9 @@ export function createQaService(input: {
   const boundedHistory = (messages: QaMessage[], settings: QaBusinessSettings) => {
     const turns = messages.filter((message) => message.status === "succeeded" && typeof message.answer === "string" && message.answer.trim())
       .slice(-Math.max(1, settings.historyMaxTurns ?? 6))
-      .map((message) => ({ question: message.question, answer: message.answer!, citations: message.citations.map(({ articleVersionId, title, url, quote, availability }) => ({ articleVersionId, title, url, quote, availability })) }));
+      .map((message) => ({ question: message.question, answer: message.answer!, citations: message.citations
+        .filter(({ availability }) => availability === "current")
+        .map(({ articleVersionId, title, url, quote, availability }) => ({ articleVersionId, title, url, quote, availability })) }));
     let chars = turns.reduce((sum, turn) => sum + turn.question.length + turn.answer.length + turn.citations.reduce((total, citation) => total + citation.quote.length, 0), 0);
     const maxChars = settings.historyMaxChars ?? 8000;
     while (turns.length && chars > maxChars) {
@@ -241,6 +243,9 @@ export function createQaService(input: {
           ? await repository.getRecentSuccessfulMessages(admin.id, reservation.sessionId, reservation.submissionSequence ?? Number.MAX_SAFE_INTEGER, runtime.settings.historyMaxTurns ?? 6)
           : (await repository.getSession(admin.id, reservation.sessionId))?.messages ?? [];
         const conversationHistory = boundedHistory(historyMessages, runtime.settings);
+        const latestUsefulHistoryQuestion = [...historyMessages].reverse()
+          .find((message) => message.status === "succeeded" && typeof message.answer === "string" && message.answer.trim()
+            && normalizeRetrievalQuery(message.question).length > 0)?.question;
         const currentTechnicalName = input.question.trim().match(/\b[a-z][a-z0-9._+-]*\b/iu)?.[0];
         const previousTechnicalNames = conversationHistory.at(-1)?.question.match(/\b[a-z][a-z0-9._+-]*\b/giu) ?? [];
         const hasNewTechnicalName = Boolean(currentTechnicalName
@@ -265,11 +270,14 @@ export function createQaService(input: {
           yield { type: "done", messageId: reservation.messageId, sessionId: reservation.sessionId, session: await repository.getSessionSummary?.(admin.id, reservation.sessionId), status: "refused", refusalReason: "scoped_source_unavailable", answer, citations: [], inputTokens: 0, outputTokens: 0 };
           return;
         }
-        const retrievalQuestion = !scopedSource && followUp && conversationHistory.length
-          ? conversationHistory.at(-1)!.question : input.question.trim();
+        const currentQuestionHasTerms = normalizeRetrievalQuery(input.question.trim()).length > 0;
+        const retrievalQuestion = followUp && !currentQuestionHasTerms && latestUsefulHistoryQuestion
+          ? latestUsefulHistoryQuestion : input.question.trim();
         let { sources, wikiPages } = scopedSource
           ? (() => {
-            const evidence = selectArticleEvidence(scopedSource, input.question.trim(), {
+            const evidence = selectArticleEvidence(scopedSource, followUp && !currentQuestionHasTerms
+              ? latestUsefulHistoryQuestion ?? input.question.trim()
+              : input.question.trim(), {
               fullTextMaxChars: runtime.settings.articleFullTextMaxChars ?? 12000,
               excerptMaxChars: runtime.settings.articleExcerptMaxChars,
               remainingChars: runtime.settings.articleTotalContextMaxChars ?? 24000,
@@ -279,7 +287,9 @@ export function createQaService(input: {
           })()
           : await retrieveContext(retrievalQuestion, runtime.settings);
         if (!scopedSource && followUp && conversationHistory.length && repository.findCurrentSourcesForHistory) {
-          const historicalIds = [...new Set(conversationHistory.flatMap((turn) => turn.citations.map((citation) => citation.articleVersionId)))];
+          const historicalIds = [...new Set(historyMessages
+            .filter((message) => message.status === "succeeded")
+            .flatMap((message) => message.citations.map((citation) => citation.articleVersionId)))];
           if (historicalIds.length) {
             const refreshed = await repository.findCurrentSourcesForHistory(historicalIds, input.question.trim(), runtime.settings.articleFallbackMaxSources);
             const seen = new Set(sources.map(({ articleVersionId }) => articleVersionId));
@@ -288,7 +298,7 @@ export function createQaService(input: {
             const refreshedEvidence: QaSource[] = [];
             for (const source of refreshed.filter(({ articleVersionId }) => !seen.has(articleVersionId))) {
               if (sources.length + refreshedEvidence.length >= runtime.settings.articleFallbackMaxSources || remainingChars <= 0) break;
-              const evidence = selectArticleEvidence(source, input.question.trim(), {
+              const evidence = selectArticleEvidence(source, retrievalQuestion, {
                 fullTextMaxChars: runtime.settings.articleFullTextMaxChars ?? 12000,
                 excerptMaxChars: runtime.settings.articleExcerptMaxChars,
                 remainingChars,

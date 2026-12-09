@@ -16,6 +16,7 @@ describe("theme retrieval and evidence selection", () => {
   it("normalizes English case and keeps technical names while generic Chinese wording has no terms", () => {
     expect(normalizeRetrievalQuery("GPT-4.1 和 SVG 是什么？")).toEqual(expect.arrayContaining(["gpt-4.1", "svg"]));
     expect(normalizeRetrievalQuery("这篇文章讲了什么，再解释一下")).toEqual([]);
+    expect(normalizeRetrievalQuery("没理解，再解释一下")).toEqual([]);
   });
 
   it("selects complete short text and multiple independently citable long paragraphs under limits", () => {

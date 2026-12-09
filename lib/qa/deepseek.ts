@@ -47,7 +47,12 @@ export const deepSeekProvider: QaProvider = {
           content: JSON.stringify({
             question: input.question,
             ...(input.titleQuestion ? { titleQuestion: input.titleQuestion } : {}),
-            conversationHistory: (input.conversationHistory ?? []).map(({ question, answer, citations }) => ({ question, answer, citations: citations.map(({ title, url, quote, availability }) => ({ title, url, quote, availability })) })),
+            conversationHistory: (input.conversationHistory ?? []).map(({ question, answer, citations }) => ({
+              question,
+              answer,
+              citations: citations.filter(({ availability }) => availability === "current")
+                .map(({ title, url, quote, availability }) => ({ title, url, quote, availability })),
+            })),
             wikiPages: input.wikiPages.map(({ slug, title, body }) => ({ slug, title, body })),
             sources: input.sources.map(({ articleVersionId, title, contentText }) => ({ id: articleVersionId, title, text: contentText })),
           }),

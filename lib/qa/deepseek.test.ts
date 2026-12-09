@@ -47,9 +47,32 @@ describe("DeepSeek provider SSE protocol", () => {
     expect(body.messages[0].content).toContain("只帮助理解指代与问题背景，不是事实证据");
     expect(JSON.parse(body.messages[1].content)).toMatchObject({
       question: "没理解，再解释一下",
-      conversationHistory: [{ question: "这篇文章讲了什么？", answer: "它介绍事务的原子性。", citations: [{ quote: "旧版本引用", availability: "changed" }] }],
+      conversationHistory: [{ question: "这篇文章讲了什么？", answer: "它介绍事务的原子性。", citations: [] }],
       sources: [{ id: "version-id", text: "事务具备原子性。" }],
     });
+  });
+
+  it("serializes only explicitly current historical citations while retaining the complete turn background", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(response(JSON.stringify(answer)));
+    vi.stubGlobal("fetch", fetchMock);
+    const historicalTurn = {
+      question: "事务是什么？", answer: "事务保证操作一致。", citations: [
+        { articleVersionId: "current", title: "当前文章", url: "/articles/current", quote: "current quote", availability: "current" as const },
+        { articleVersionId: "changed", title: "已更新文章", url: "/articles/changed", quote: "changed private quote", availability: "changed" as const },
+        { articleVersionId: "unavailable", title: "已下架文章", url: "/articles/unavailable", quote: "unavailable private quote", availability: "unavailable" as const },
+        { articleVersionId: "unknown", title: "状态未知文章", url: "/articles/unknown", quote: "unknown private quote" },
+      ],
+    };
+
+    await collect({ ...input, conversationHistory: [historicalTurn] });
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    const sentHistory = JSON.parse(body.messages[1].content).conversationHistory;
+    expect(sentHistory).toEqual([{
+      question: historicalTurn.question, answer: historicalTurn.answer,
+      citations: [{ title: "当前文章", url: "/articles/current", quote: "current quote", availability: "current" }],
+    }]);
+    expect(body.messages[1].content).not.toMatch(/changed private quote|unavailable private quote|unknown private quote/u);
   });
 
   it("sanitizes network failures and does not retry", async () => {

@@ -118,6 +118,112 @@ describe("streaming admin Q&A service boundaries", () => {
     expect(repository.findPublishedSources).not.toHaveBeenCalled();
   });
 
+  it("reselects a long scoped article's follow-up chapter from the current version using the newest useful historical question", async () => {
+    const { service, repository, stream, wikiSearch } = fixture();
+    const oldVersion = { ...source, articleVersionId: "old-version", contentText: "旧版本正文。" };
+    const currentText = [
+      "文章开头介绍背景。".repeat(240),
+      "事务隔离级别说明并发事务如何避免互相干扰。".repeat(20),
+      "其他章节介绍事务的实现细节。".repeat(1000),
+      "文章结尾总结。".repeat(240),
+    ].join("\n\n");
+    vi.mocked(repository.getSessionSummary!).mockResolvedValue({
+      id: "session", title: "事务隔离", createdAt: "2026-12-07", updatedAt: "2026-12-07", lastQuestionAt: null,
+      articleScope: { articleId: "42", title: "事务文章", available: true },
+    });
+    vi.mocked(repository.getScopedSource!).mockResolvedValue({ ...oldVersion, articleVersionId: "new-version", contentText: currentText });
+    vi.mocked(repository.getSession!).mockResolvedValue({
+      id: "session", title: "事务隔离", createdAt: "2026-12-07", updatedAt: "2026-12-07", messages: [
+        { id: "topic", question: "事务隔离级别如何工作？", answer: "隔离级别控制并发事务的可见性。", status: "succeeded", modelId: "deepseek-chat", inputTokens: 10, outputTokens: 5, citations: [{ id: "old", articleVersionId: "old-version", slug: "article", title: "文章", url: "/articles/article", quote: "旧版本引用", availability: "changed" }], createdAt: "2026-12-07" },
+        { id: "vague", question: "再解释一下", answer: "可以从并发读写理解。", status: "succeeded", modelId: "deepseek-chat", inputTokens: 10, outputTokens: 5, citations: [], createdAt: "2026-12-07" },
+      ],
+    });
+    stream.mockImplementation(async function* ({ sources }) {
+      yield { content: JSON.stringify({ ...answer, citations: [{ sourceId: "new-version", quote: "事务隔离级别说明并发事务如何避免互相干扰。" }] }) };
+      yield { finishReason: "stop", usage: { prompt_tokens: 2, completion_tokens: 3 } };
+      expect(sources[0].articleVersionId).toBe("new-version");
+    });
+
+    await collect(service.askStream(admin, { sessionId: "session", question: "再解释一下" }));
+
+    const sent = stream.mock.calls[0][0].sources[0];
+    expect(sent.articleVersionId).toBe("new-version");
+    expect(sent.contentText).toContain("事务隔离级别说明并发事务如何避免互相干扰。");
+    expect(sent.contentText).not.toBe(currentText.slice(0, sent.contentText.length));
+    expect(sent.contentText.length).toBeLessThan(currentText.length);
+    expect(sent.contentText).not.toContain("旧版本引用");
+    expect(wikiSearch).not.toHaveBeenCalled();
+    expect(repository.searchPublishedSources).not.toHaveBeenCalled();
+  });
+
+  it("uses a deterministic opening excerpt within the bound article when no usable history topic exists", async () => {
+    const { service, repository, stream, wikiSearch } = fixture({ settings: { ...QA_SETTINGS_DEFAULTS, enabled: true, articleFullTextMaxChars: 20, articleExcerptMaxChars: 20 } });
+    vi.mocked(repository.getSessionSummary!).mockResolvedValue({
+      id: "session", title: "文章问答", createdAt: "2026-12-07", updatedAt: "2026-12-07", lastQuestionAt: null,
+      articleScope: { articleId: "42", title: "事务文章", available: true },
+    });
+    vi.mocked(repository.getScopedSource!).mockResolvedValue({ ...source, contentText: ["固定开头段落。".repeat(10), "其他中间段落。".repeat(10), "固定结尾总结。".repeat(10)].join("\n\n") });
+    vi.mocked(repository.getSession!).mockResolvedValue({
+      id: "session", title: "文章问答", createdAt: "2026-12-07", updatedAt: "2026-12-07", messages: [
+        { id: "vague", question: "再解释一下", answer: "继续说明。", status: "succeeded", modelId: "deepseek-chat", inputTokens: 1, outputTokens: 1, citations: [], createdAt: "2026-12-07" },
+      ],
+    });
+
+    await collect(service.askStream(admin, { sessionId: "session", question: "没理解，再解释一下" }));
+
+    const firstEvidence = stream.mock.calls[0][0].sources[0].contentText;
+    expect(firstEvidence).toContain("固定开头段落。");
+    expect(firstEvidence).not.toContain("其他中间段落。");
+    expect(stream.mock.calls[0][0].sources[0].evidenceSegments).toEqual([firstEvidence]);
+    expect(wikiSearch).not.toHaveBeenCalled();
+    expect(repository.searchPublishedSources).not.toHaveBeenCalled();
+  });
+
+  it("keeps successful turn background while forwarding only current historical citations and refreshing every cited article", async () => {
+    const { service, repository, stream } = fixture();
+    vi.mocked(repository.getSession!).mockResolvedValue({
+      id: "session", title: "事务", createdAt: "2026-12-07", updatedAt: "2026-12-07", messages: [{
+        id: "first", question: "事务是什么？", answer: "事务保证操作一致。", status: "succeeded", modelId: "deepseek-chat", inputTokens: 1, outputTokens: 1,
+        citations: [
+          { id: "current", articleVersionId: "current-v", slug: "a", title: "当前引用", url: "/articles/a", quote: "当前原文", availability: "current" },
+          { id: "changed", articleVersionId: "changed-v", slug: "b", title: "已更新", url: "/articles/b", quote: "changed-old-quote", availability: "changed" },
+          { id: "unavailable", articleVersionId: "unavailable-v", slug: "c", title: "已下架", url: "/articles/c", quote: "unavailable-old-quote", availability: "unavailable" },
+          { id: "unknown", articleVersionId: "unknown-v", slug: "d", title: "状态未知", url: "/articles/d", quote: "unknown-old-quote" },
+        ], createdAt: "2026-12-07",
+      }],
+    });
+    vi.mocked(repository.findCurrentSourcesForHistory!).mockResolvedValue([{ ...source, articleVersionId: "current-now-v", contentText: "当前文章重新读取的正文。" }]);
+
+    await collect(service.askStream(admin, { sessionId: "session", question: "再解释一下" }));
+
+    expect(stream.mock.calls[0][0].conversationHistory).toEqual([{
+      question: "事务是什么？", answer: "事务保证操作一致。",
+      citations: [{ articleVersionId: "current-v", title: "当前引用", url: "/articles/a", quote: "当前原文", availability: "current" }],
+    }]);
+    expect(JSON.stringify(stream.mock.calls[0][0].conversationHistory)).not.toMatch(/changed-old-quote|unavailable-old-quote|unknown-old-quote/);
+    expect(repository.findCurrentSourcesForHistory).toHaveBeenCalledWith(["current-v", "changed-v", "unavailable-v", "unknown-v"], "再解释一下", 5);
+    expect(stream.mock.calls[0][0].sources.map(({ articleVersionId }) => articleVersionId)).toContain("current-now-v");
+  });
+
+  it("does not answer from a stale historical quote when no current article source can be loaded", async () => {
+    const { service, repository, stream, wikiSearch } = fixture();
+    vi.mocked(repository.getSession!).mockResolvedValue({
+      id: "session", title: "事务", createdAt: "2026-12-07", updatedAt: "2026-12-07", messages: [{
+        id: "first", question: "事务是什么？", answer: "事务保证操作一致。", status: "succeeded", modelId: "deepseek-chat", inputTokens: 1, outputTokens: 1,
+        citations: [{ id: "old", articleVersionId: "old-v", slug: "article", title: "已下架文章", url: "/articles/article", quote: "stale article quote", availability: "unavailable" }], createdAt: "2026-12-07",
+      }],
+    });
+    vi.mocked(repository.findCurrentSourcesForHistory!).mockResolvedValue([]);
+    vi.mocked(repository.searchPublishedSources).mockResolvedValue([]);
+
+    const events = await collect(service.askStream(admin, { sessionId: "session", question: "再解释一下" }));
+
+    expect(events.at(-1)).toMatchObject({ type: "done", status: "refused", refusalReason: "no_retrieval_results" });
+    expect(stream).not.toHaveBeenCalled();
+    expect(wikiSearch).toHaveBeenCalledWith("事务是什么？", 3);
+    expect(JSON.stringify(events)).not.toContain("stale article quote");
+  });
+
   it("uses the first article question and successful exchange to explain an ambiguous follow-up with refreshed evidence", async () => {
     const { service, repository, stream, wikiSearch } = fixture();
     vi.mocked(repository.getSession!).mockResolvedValue({
@@ -138,7 +244,7 @@ describe("streaming admin Q&A service boundaries", () => {
       sources: [{ articleVersionId: "new-version", contentText: "当前版本：数据库事务保证状态变更的一致性。" }],
     });
     expect(repository.findCurrentSourcesForHistory).toHaveBeenCalledWith(["old-version"], "没理解，再解释一下", 5);
-    expect(wikiSearch).toHaveBeenCalledWith("这篇文章讲了什么？", 3);
+    expect(wikiSearch).toHaveBeenCalledWith("没理解，再解释一下", 3);
   });
 
   it("lets an explicit new topic replace the prior topic when retrieving evidence", async () => {

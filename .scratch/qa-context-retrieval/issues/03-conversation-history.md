@@ -5,6 +5,12 @@ Type: task
 Blocked by: 01, 02
 Implementation: completed
 
+2026-12-08 后续修复：完成 Issue 03 验收后发现两处上下文处理遗漏，已按原范围修复并回归。文章定向会话仍在每轮读取当前有效版本正文；当前追问没有有效检索词时，从最近的成功历史向前找最近一条含有效检索词的问题，基于该查询在当前版本正文重新选择片段。检索规范化会把“没理解”“再解释”等追问套话去掉，避免残留泛词被当成主题。若历史问题均无有效检索词，则在绑定文章范围内采用 `selectArticleEvidence` 的确定性正文回退，不执行 Wiki 或全库文章检索。显式新主题仍以当前问题检索，文章下架/删除继续走 `scoped_source_unavailable`。
+
+送往模型的历史继续保留成功问题和回答；只有状态明确为 `current` 的历史引用可携带 quote 和元数据。`changed`、`unavailable`、缺少 availability 的旧/mock 引用都不发送。指代追问仍将历史引用文章 ID 交给 `findCurrentSourcesForHistory`，重新读取当前有效发布版本；无法读取的文章不进入本轮 sources，旧 quote 不作兜底证据。DeepSeek provider 序列化处也只保留明确 current 引用，避免旧数据或其他调用方绕过 service 过滤。
+
+新增/调整测试：长定向文章中段主题追问并在文章更新后重选当前版本段落；无有效历史主题时确定性回退且不越过文章范围；验证“没理解，再解释一下”规范化后无检索词；current/changed/unavailable/availability 缺失混合引用过滤；历史背景保留并重新获取当前文章；来源不可用时不使用旧 quote；provider 请求 JSON 不包含失效或未知状态的 quote。红测分别在 `service.test.ts`、`deepseek.test.ts` 和 `retrieval.test.ts` 的最小命令中复现，修复后通过。
+
 ## 范围
 
 实现 [规格第 4 节](../spec.md#4-多轮对话的使用边界)，将最近成功问答用于指代与主题理解，重新获取引用文章的有效正文。接入第 3 节历史预算，并在组合历史后再次约束总输入规模。
@@ -30,5 +36,7 @@ Implementation: completed
 设置与迁移：新增 `historyMaxTurns`（默认 6，范围 1–20）和 `historyMaxChars`（默认 8,000，范围 1,000–30,000），加入数据库迁移 `0024_qa_conversation_history.sql`、服务端设置读写/校验、后台问答设置表单及安全重置。现有文章和输入整体预算继续共享；组装时先移除最旧历史，再按既有顺序裁剪 Wiki 与文章，引用只在所选原文证据段内校验。
 
 验收记录：TDD 先新增服务到模拟 provider 的首问/追问、明确换题、失效引用、空历史拒绝与历史预算测试；PGlite 仓储验收覆盖真实服务经仓储和 provider 的成功历史、失败轮次过滤、文章发布版本更新与跨管理员隔离。另增加原生 PostgreSQL 并发队列验收，验证前一请求完成后才为后一请求读取成功历史。provider 协议测试检查系统规则、独立历史字段与当前原文字段。迁移测试覆盖空库默认值和既有数据兼容；后台表单测试覆盖新增参数。
+
+本次后续修复完整验证：`npm test` 通过（63 个文件通过、1 个跳过；438 passed、4 skipped）；`npm run lint`、`npm run typecheck`、`npm run build` 与 `git diff --check` 通过。原生 PostgreSQL、真实 DeepSeek 和目标环境人工验收尚未执行，见[验收报告](../../../docs/qa-acceptance.md#issue-03-上下文问题后续修复2026-12-08)。
 
 验证：`npm test -- --maxWorkers=4` 通过（63 个测试文件通过、1 个 PostgreSQL 专用文件跳过；420 passed、4 skipped）；`npm run typecheck`、`npm run lint` 与 `git diff --check` 通过。为兼容当前 shell 的旧系统 Node，使用工作区 Node.js v24.22.3 运行；系统 Node v16.20.2 无法加载 Vitest 所需的 `node:util.styleText`。本环境未设置 `QA_TEST_DATABASE_URL`，原生 PostgreSQL 并发测试已加入但跳过；PGlite 仓储和端到端 service/provider 测试已执行。未调用真实供应商、未部署、未修改问答正式启用开关。
