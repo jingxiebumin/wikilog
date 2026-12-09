@@ -76,5 +76,3 @@
 ## 实施顺序
 
 按 [01 文章范围](issues/01-article-scope.md) → [02 主题检索与原文预算](issues/02-retrieval-context.md) → [03 多轮追问](issues/03-conversation-history.md) → [04 拒答与整体回归](issues/04-refusal-acceptance.md) 顺序，每个新对话完成一个任务。每步运行 `npm test` 及与改动相关的 lint/typecheck/build，记录实际验证与剩余工作；不自动部署或修改正式启用开关。
-
-可直接复制的分步提示词见 [prompts.md](prompts.md)。
