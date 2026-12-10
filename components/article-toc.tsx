@@ -26,7 +26,7 @@ export function ArticleToc({ headings }: { headings: ArticleHeading[] }) {
   if (!headings.length) return null;
   return (
     <nav aria-label="文章目录" className="article-toc">
-      <p className="article-toc-title">文章目录</p>
+      <p className="article-aside-panel-title">文章目录</p>
       <ol>
         {headings.map((heading) => (
           <li className={heading.level === 3 ? "article-toc-subitem" : undefined} key={heading.id}>

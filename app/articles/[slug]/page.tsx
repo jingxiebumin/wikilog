@@ -80,14 +80,11 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
 
         <div className="article-reading-layout max-w-[1200px] mx-auto px-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
           <aside className="article-aside sticky top-24 self-start space-y-4">
-            <div className="space-y-4 rounded-2xl border border-white/65 bg-white/75 p-5 backdrop-blur-xl">
+            <div className="article-aside-panel rounded-2xl border border-white/65 bg-white/75 p-5 backdrop-blur-xl">
               <ArticleToc headings={headings} />
-              <Link className="inline-flex items-center gap-1 text-zinc-600 transition-colors hover:text-[#1B4332]" href="/categories/engineering" rel="noopener noreferrer" target="_blank">
-                更多工程实践 <ArrowUpRight aria-hidden="true" size={14} />
-              </Link>
             </div>
-            <section className="rounded-2xl border border-white/65 bg-white/75 p-5 shadow-sm backdrop-blur-xl" aria-labelledby="article-recommendations-heading">
-              <h2 className="mb-3 text-sm font-semibold text-gray-900" id="article-recommendations-heading">相关推荐</h2>
+            <section className="article-aside-panel rounded-2xl border border-white/65 bg-white/75 p-5 shadow-sm backdrop-blur-xl" aria-labelledby="article-recommendations-heading">
+              <h2 className="article-aside-panel-title" id="article-recommendations-heading">相关推荐</h2>
               <ul className="m-0 list-none p-0">
                 {recommendedArticles.map((item) => (
                   <li className="min-w-0" key={item.slug}>
