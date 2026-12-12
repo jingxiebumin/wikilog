@@ -61,7 +61,7 @@ const groupByArticle = `
 
 const safeArticleContent = (value: ArticleRow["content"]): Article["body"] => {
   if (Array.isArray(value)) return value;
-  return validateRichTextDocument(value) as RichTextDocument;
+  return validateRichTextDocument(value, { allowLegacyExternalImages: true }) as RichTextDocument;
 };
 
 const mapArticle = (row: ArticleRow): Article => ({

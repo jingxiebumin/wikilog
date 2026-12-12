@@ -10,7 +10,7 @@ import { articleContentToMarkdown, markdownToRichText } from "@/lib/articles/mar
 import { toast } from "@/components/toast";
 
 type Option = { slug: string; name: string };
-type Draft = { title: string; markdown: string; summary: string; category: string; tags: string[]; publishedAt: string };
+type Draft = { title: string; markdown: string; summary: string; category: string; tags: string[]; publishedAt: string; uploadedImageKeys: string[] };
 
 type InitialArticle = { id: string; title: string; summary: string; category: string; tags: string[]; publishedAt: string; content: ArticleContent };
 const localDate = () => {
@@ -26,8 +26,8 @@ function ToolbarButton({ label, onClick, children }: { label: string; onClick: (
 export function AdminMarkdownEditor({ categories, tags, initialArticle }: { categories: Option[]; tags: Option[]; initialArticle?: InitialArticle }) {
   const draftKey = `wikilog-admin-markdown-${initialArticle?.id ?? "new"}-draft`;
   const [draft, setDraft] = useState<Draft>(() => initialArticle
-    ? { title: initialArticle.title, markdown: articleContentToMarkdown(initialArticle.content), summary: initialArticle.summary, category: initialArticle.category, tags: initialArticle.tags.slice(0, 2), publishedAt: initialArticle.publishedAt }
-    : { title: "", markdown: "", summary: "", category: categories[0]?.slug ?? "", tags: [], publishedAt: localDate() });
+    ? { title: initialArticle.title, markdown: articleContentToMarkdown(initialArticle.content), summary: initialArticle.summary, category: initialArticle.category, tags: initialArticle.tags.slice(0, 2), publishedAt: initialArticle.publishedAt, uploadedImageKeys: [] }
+    : { title: "", markdown: "", summary: "", category: categories[0]?.slug ?? "", tags: [], publishedAt: localDate(), uploadedImageKeys: [] });
   const [hydrated, setHydrated] = useState(false);
   const [status, setStatus] = useState("草稿未保存");
   const [publishOpen, setPublishOpen] = useState(false);
@@ -46,7 +46,7 @@ export function AdminMarkdownEditor({ categories, tags, initialArticle }: { cate
         const saved = window.localStorage.getItem(draftKey);
         if (saved) {
           const parsed = JSON.parse(saved) as Partial<Draft>;
-          setDraft((current) => ({ ...current, ...parsed, tags: Array.isArray(parsed.tags) ? parsed.tags.slice(0, 2) : current.tags }));
+          setDraft((current) => ({ ...current, ...parsed, tags: Array.isArray(parsed.tags) ? parsed.tags.slice(0, 2) : current.tags, uploadedImageKeys: Array.isArray(parsed.uploadedImageKeys) ? parsed.uploadedImageKeys : current.uploadedImageKeys }));
           setStatus("已恢复本地草稿");
         }
       } catch {
@@ -107,12 +107,38 @@ export function AdminMarkdownEditor({ categories, tags, initialArticle }: { cate
     insertText(`[${selected}](${url})`);
   }
 
+  async function uploadImage(file: File) {
+    const form = new FormData();
+    form.set("image", file);
+    const response = await fetch("/api/admin/article-images", { method: "POST", body: form });
+    const payload = await response.json().catch(() => ({})) as { key?: string; src?: string; error?: string };
+    if (!response.ok || !payload.key || !payload.src) throw new Error(payload.error ?? "图片上传失败，请稍后重试。");
+    const alt = window.prompt("输入图片替代文本", file.name.replace(/\.[^.]+$/, ""))?.trim();
+    if (!alt) {
+      await fetch(`/api/admin/article-images/${encodeURIComponent(payload.key)}`, { method: "DELETE" });
+      return;
+    }
+    insertText(`![${alt}](${payload.src})`);
+    setDraft((current) => ({ ...current, uploadedImageKeys: [...new Set([...current.uploadedImageKeys, payload.key!])] }));
+    setStatus("图片已上传，保存文章后生效");
+  }
+
   function addImage() {
-    const url = window.prompt("输入图片 HTTPS 地址");
-    if (!url || !/^https:\/\//i.test(url)) return;
-    const alt = window.prompt("输入图片说明", "文章配图");
-    if (!alt) return;
-    insertText(`![${alt}](${url})`);
+    const input = document.createElement("input");
+    input.accept = "image/jpeg,image/png,image/webp";
+    input.type = "file";
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (file) void uploadImage(file).catch((caught) => toast.error(caught instanceof Error ? caught.message : "图片上传失败，请稍后重试。"));
+    };
+    input.click();
+  }
+
+  function pasteImage(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const file = Array.from(event.clipboardData.files).find((item) => item.type.startsWith("image/"));
+    if (!file) return;
+    event.preventDefault();
+    void uploadImage(file).catch((caught) => toast.error(caught instanceof Error ? caught.message : "图片上传失败，请稍后重试。"));
   }
 
   function syncScrollFrom(source: "editor" | "preview") {
@@ -147,6 +173,7 @@ export function AdminMarkdownEditor({ categories, tags, initialArticle }: { cate
       form.set("publishedAt", draft.publishedAt);
       form.set("content", JSON.stringify(content));
       draft.tags.forEach((tag) => form.append("tags", tag));
+      draft.uploadedImageKeys.forEach((key) => form.append("uploadedImageKey", key));
       const response = await fetch("/api/admin/articles", { method: "POST", body: form });
       const payload = await response.json().catch(() => ({})) as { id?: string; error?: string };
       if (!response.ok || !payload.id) throw new Error(payload.error ?? "发布失败，请稍后重试。");
@@ -208,7 +235,7 @@ export function AdminMarkdownEditor({ categories, tags, initialArticle }: { cate
           <ToolbarButton label="撤销" onClick={() => document.execCommand("undo")}><Undo2 size={16} /></ToolbarButton>
           <ToolbarButton label="重做" onClick={() => document.execCommand("redo")}><Redo2 size={16} /></ToolbarButton>
         </div>
-        <textarea aria-label="Markdown 正文" className="min-h-0 w-full flex-1 resize-none overflow-y-auto thin-scrollbar p-6 font-mono text-sm leading-relaxed text-zinc-800 focus:outline-none" onChange={(event) => update({ markdown: event.target.value })} onScroll={() => syncScrollFrom("editor")} placeholder="从这里开始写作，支持 Markdown 格式..." ref={editorRef} spellCheck={false} value={draft.markdown} />
+        <textarea aria-label="Markdown 正文" className="min-h-0 w-full flex-1 resize-none overflow-y-auto thin-scrollbar p-6 font-mono text-sm leading-relaxed text-zinc-800 focus:outline-none" onChange={(event) => update({ markdown: event.target.value })} onPaste={pasteImage} onScroll={() => syncScrollFrom("editor")} placeholder="从这里开始写作，支持 Markdown 格式..." ref={editorRef} spellCheck={false} value={draft.markdown} />
         <div className="flex shrink-0 items-center justify-between border-t border-zinc-200 px-4 py-2 text-xs text-zinc-400"><span>{draft.markdown.length} 个字符 · {lineCount} 行</span><label className="flex items-center gap-2"><input checked={syncScroll} onChange={(event) => setSyncScroll(event.target.checked)} type="checkbox" />同步滚动</label></div>
       </section>
       <section className="h-full min-h-0 overflow-y-auto thin-scrollbar bg-white/40 p-6 md:p-8" aria-label="实时预览区" onScroll={() => syncScrollFrom("preview")} ref={previewRef}>

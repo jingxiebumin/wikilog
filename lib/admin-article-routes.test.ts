@@ -85,6 +85,23 @@ describe("admin article routes", () => {
     await expect(database.query("SELECT id FROM articles")).resolves.toMatchObject({ rows: [] });
   });
 
+  it("rejects HTTPS images that were not uploaded to the site", async () => {
+    const form = new FormData();
+    form.set("title", "External image");
+    form.set("category", "engineering");
+    form.set("publishedAt", "2026-11-18");
+    form.set("content", JSON.stringify({
+      version: 1,
+      blocks: [{ type: "image", source: { kind: "external", url: "https://example.test/diagram.png" }, alt: "Diagram" }],
+    }));
+
+    const response = await articleRoute.POST(new Request("http://localhost/api/admin/articles", { method: "POST", body: form }));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "文章图片必须通过本站上传后使用。" });
+    await expect(database.query("SELECT id FROM articles")).resolves.toMatchObject({ rows: [] });
+  });
+
   it("rate limits article writes and records the managing administrator on successful writes", async () => {
     vi.stubEnv("AUTH_ADMIN_MANAGE_ACCOUNT_LIMIT", "1");
     vi.resetModules();

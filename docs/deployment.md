@@ -38,6 +38,8 @@ WIKILOG_SWR_PASSWORD=<pull-only-SWR-password-or-token>
 
 服务器还需保持以下前置条件：`wikilog-pilot` 外部网络存在，`wikilog-postgres-pilot` 正常运行，Nginx 已监听 80 并把请求转发到 `127.0.0.1:3000`，`curl` 和 Docker Compose 可用。部署脚本不会执行迁移、创建管理员、修改数据库权限或启动 PostgreSQL。
 
+文章图片持久化：生产 Compose 将主机目录 `/srv/wikilog/uploads` 以读写方式挂载到容器 `/app/uploads`，并将 `ARTICLE_STORAGE_DIR` 固定为 `/app/uploads/articles`、`ARTICLE_STORAGE_VERIFIED=true`。首次部署前需在生产服务器上创建 `/srv/wikilog/uploads/articles`，确保运行容器的 UID/GID `1001:1001` 可写（应用会将目录设为 `0700`，图片文件设为 `0600`）。该目录属于服务器持久磁盘；容器重建只替换 Web 容器，不删除该目录。若仍使用旧的只读挂载或未设置验证开关，图片上传会被拒绝。本文只记录配置要求，不执行真实生产部署或服务器检查。
+
 ## GitHub 手动配置
 
 在仓库 Settings 中配置以下 Actions Variables：

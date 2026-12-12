@@ -52,7 +52,7 @@ const database = (): Db => {
 function mapCurrentArticle(row: CurrentArticleRow): CurrentAdminArticle {
   return {
     id: row.id, title: row.title, summary: row.summary, publishedAt: row.published_at,
-    category: row.category, tags: row.tags, readMinutes: row.read_minutes, content: Array.isArray(row.content) ? row.content : validateRichTextDocument(row.content),
+    category: row.category, tags: row.tags, readMinutes: row.read_minutes, content: Array.isArray(row.content) ? row.content : validateRichTextDocument(row.content, { allowLegacyExternalImages: true }),
     sourceMdx: row.source_mdx, sourceFilename: row.source_filename, createdAt: row.created_at,
     visibility: row.visibility,
   };
@@ -67,7 +67,7 @@ function mapAdminArticleVersion(row: AdminArticleVersionRow): AdminArticleVersio
     publishedAt: row.published_at,
     category: row.category,
     tags: row.tags,
-    content: Array.isArray(row.content) ? row.content : validateRichTextDocument(row.content),
+    content: Array.isArray(row.content) ? row.content : validateRichTextDocument(row.content, { allowLegacyExternalImages: true }),
     contentText: row.content_text,
     readMinutes: row.read_minutes,
     cover: "content",
@@ -284,7 +284,7 @@ export async function saveArticleDraft(input: ParsedArticle & { sourceMdx: strin
   }
 }
 
-export async function findArticleImageAccess(storageKey: string): Promise<{ published: boolean } | undefined> {
+export async function findArticleImageAccess(storageKey: string, actorId?: string): Promise<{ published: boolean } | undefined> {
   const result = await database().query<{ published: boolean }>(`
     SELECT COALESCE(a.current_published_version_id = v.id
       AND a.archived_at IS NULL AND a.deleted_at IS NULL AND a.del_flag = false, false) AS published
@@ -294,7 +294,12 @@ export async function findArticleImageAccess(storageKey: string): Promise<{ publ
     WHERE asset.storage_key = $1
     LIMIT 1
   `, [storageKey]);
-  return result.rows[0];
+  if (result.rows[0] || !actorId) return result.rows[0];
+  const upload = await database().query<{ published: boolean }>(
+    "SELECT false AS published FROM article_image_uploads WHERE storage_key = $1 AND uploaded_by = $2",
+    [storageKey, actorId],
+  );
+  return upload.rows[0];
 }
 
 export async function recordArticleImageUpload(storageKey: string, actorId: string): Promise<void> {

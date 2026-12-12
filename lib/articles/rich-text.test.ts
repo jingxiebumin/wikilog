@@ -34,8 +34,18 @@ describe("rich text domain seam", () => {
     { version: 1, blocks: [{ type: "paragraph", content: [{ type: "text", text: "危险链接", marks: [{ type: "link", href: "javascript:alert(1)" }] }] }] },
     { version: 1, blocks: [{ type: "html", value: "<img src=x>" }] },
     { version: 1, blocks: [{ type: "image", source: { kind: "external", url: "http://example.test/a.png" }, alt: "图" }] },
+    { version: 1, blocks: [{ type: "image", source: { kind: "external", url: "https://example.test/a.png" }, alt: "图" }] },
   ])("rejects unsafe rich text input", (input) => {
     expect(() => validateRichTextDocument(input)).toThrow(RichTextValidationError);
+  });
+
+  it("keeps previously saved external images readable for migration", () => {
+    const legacy = validateRichTextDocument({
+      version: 1,
+      blocks: [{ type: "image", source: { kind: "external", url: "https://example.test/legacy.png" }, alt: "旧图片" }],
+    }, { allowLegacyExternalImages: true });
+
+    expect(legacy.blocks[0]).toMatchObject({ type: "image", source: { kind: "external", url: "https://example.test/legacy.png" } });
   });
 
   it("does not treat arbitrary object values as a document", () => {

@@ -6,6 +6,8 @@ services:
       - .env
     environment:
       AUTH_ENABLED: "false"
+      ARTICLE_STORAGE_DIR: /app/uploads/articles
+      ARTICLE_STORAGE_VERIFIED: "true"
       AVATAR_STORAGE_DIR: /var/lib/wikilog/private-avatars
       AVATAR_STORAGE_VERIFIED: "true"
       ADMIN_QA_ENABLED: "false"
@@ -14,7 +16,7 @@ services:
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
-      - /srv/wikilog/uploads:/app/uploads:ro
+      - /srv/wikilog/uploads:/app/uploads:rw
       - /srv/wikilog/private-avatars:/var/lib/wikilog/private-avatars:rw
     networks:
       - pilot

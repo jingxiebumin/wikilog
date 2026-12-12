@@ -103,11 +103,20 @@ export function RichTextEditor({ value, onChange, onUpload }: {
   if (!editor) return null;
   const button = (label: string, action: () => void, active = false) => <button aria-pressed={active} className="rounded border px-2 py-1 text-sm" onClick={action} type="button">{label}</button>;
   const addImage = () => {
-    const url = window.prompt("输入 HTTPS 图片地址");
-    if (!url || !/^https:\/\//i.test(url)) return;
-    const alt = window.prompt("图片替代文本", "图片") ?? "图片";
-    const caption = window.prompt("图片说明（可选）", "") ?? "";
-    editor.chain().focus().setImage({ src: url, alt }).updateAttributes("image", { caption }).run();
+    const input = document.createElement("input");
+    input.accept = "image/jpeg,image/png,image/webp";
+    input.type = "file";
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      void onUpload(file).then((src) => {
+        const alt = window.prompt("图片替代文本", file.name.replace(/\.[^.]+$/, ""))?.trim();
+        if (!alt) return;
+        const caption = window.prompt("图片说明（可选）", "") ?? "";
+        editor.chain().focus().setImage({ src, alt }).updateAttributes("image", { caption }).run();
+      });
+    };
+    input.click();
   };
   const addLink = () => {
     const href = window.prompt("输入 HTTPS 链接地址");

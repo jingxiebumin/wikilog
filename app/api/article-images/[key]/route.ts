@@ -8,7 +8,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ key
     const { key } = await params;
     const session = await getCurrentSession();
     const isAdmin = session?.role === "admin" && session.status === "active" && !session.passwordResetRequired;
-    if (!await canReadArticleImage(key, Boolean(isAdmin))) return NextResponse.json({ error: "图片不存在。" }, { status: 404 });
+    if (!await canReadArticleImage(key, Boolean(isAdmin), isAdmin ? session?.id : undefined)) return NextResponse.json({ error: "图片不存在。" }, { status: 404 });
     const image = await readArticleImage(key);
     if (!image) return NextResponse.json({ error: "图片不存在。" }, { status: 404 });
     const body = new ArrayBuffer(image.bytes.byteLength);

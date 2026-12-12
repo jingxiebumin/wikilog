@@ -56,6 +56,8 @@ export async function adminSaveCurrentArticle(actor: Session, input: {
     if (suppliedSummary.length > 500) throw new AuthError("INVALID_INPUT", "摘要不能超过 500 个字符。");
     const summary = suppliedSummary || projection.summary;
     const saved = await saveCurrentArticle({ slug: "", title, summary, publishedAt: input.publishedAt.trim(), category, tags, content, contentText: projection.text, readMinutes: projection.readMinutes, cover: "content", sourceMdx: "", sourceFilename: "", articleId: input.id, managedImageKeys: projection.managedImageKeys }, actor.id);
+    const unusedUploads = cleanupKeys.filter((key) => !projection.managedImageKeys.includes(key));
+    if (unusedUploads.length) await discardNewRichTextImages(unusedUploads, actor.id);
     await removeOrQueueArticleImages(saved.removedImageKeys);
     return saved.articleId;
   } catch (error) {
@@ -70,8 +72,8 @@ export async function discardNewRichTextImages(keys: string[], actorId: string):
   await removeOrQueueArticleImages(ownedKeys);
 }
 
-export async function canReadArticleImage(storageKey: string, isAdmin: boolean): Promise<boolean> {
-  const access = await findArticleImageAccess(storageKey);
+export async function canReadArticleImage(storageKey: string, isAdmin: boolean, actorId?: string): Promise<boolean> {
+  const access = await findArticleImageAccess(storageKey, isAdmin ? actorId : undefined);
   return Boolean(access && (access.published || isAdmin));
 }
 

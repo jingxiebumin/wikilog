@@ -33,6 +33,11 @@ export class RichTextValidationError extends Error {
   }
 }
 
+export type RichTextValidationOptions = {
+  /** Allows already-saved external images to remain readable while callers migrate them. */
+  allowLegacyExternalImages?: boolean;
+};
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -74,7 +79,7 @@ const inlineContent = (value: unknown): RichTextInlineContent => {
   });
 };
 
-const block = (value: unknown): RichTextBlock => {
+const block = (value: unknown, options: RichTextValidationOptions): RichTextBlock => {
   if (!isRecord(value) || typeof value.type !== "string") fail("正文节点格式无效。");
   const record = value as Record<string, unknown>;
   switch (record.type) {
@@ -93,7 +98,7 @@ const block = (value: unknown): RichTextBlock => {
     }
     case "blockquote":
       if (!Array.isArray(record.content) || record.content.length === 0) fail("引用不能为空。");
-      return { type: "blockquote", content: (record.content as unknown[]).map(block) };
+      return { type: "blockquote", content: (record.content as unknown[]).map((item) => block(item, options)) };
     case "codeBlock":
       return {
         type: "codeBlock",
@@ -107,9 +112,9 @@ const block = (value: unknown): RichTextBlock => {
         ? (typeof imageSource.key === "string" && /^[0-9a-f-]{36}\.(?:jpg|png|webp)$/i.test(imageSource.key)
           ? { kind: "managed" as const, key: imageSource.key }
           : fail("站内图片引用无效。"))
-        : (typeof imageSource.url === "string" && /^https:\/\/[^\s<>]+$/i.test(imageSource.url)
+        : (options.allowLegacyExternalImages && typeof imageSource.url === "string" && /^https:\/\/[^\s<>]+$/i.test(imageSource.url)
           ? { kind: "external" as const, url: imageSource.url }
-          : fail("外部图片只允许 HTTPS 地址。"));
+          : fail("文章图片必须通过本站上传后使用。"));
       const alt = textValue(record.alt, "图片替代文本");
       if (!alt.trim()) fail("图片替代文本不能为空。");
       const caption = record.caption === undefined ? undefined : textValue(record.caption, "图片说明");
@@ -120,11 +125,11 @@ const block = (value: unknown): RichTextBlock => {
   }
 };
 
-export function validateRichTextDocument(value: unknown): RichTextDocument {
+export function validateRichTextDocument(value: unknown, options: RichTextValidationOptions = {}): RichTextDocument {
   if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.blocks) || value.blocks.length === 0) {
     fail("正文必须是版本 1 的结构化文档。");
   }
-  return { version: 1, blocks: ((value as Record<string, unknown>).blocks as unknown[]).map(block) };
+  return { version: 1, blocks: ((value as Record<string, unknown>).blocks as unknown[]).map((item) => block(item, options)) };
 }
 
 const inlineText = (content: RichTextInlineContent) => content.map(({ text }) => text).join("");
