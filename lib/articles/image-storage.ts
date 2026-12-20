@@ -14,23 +14,18 @@ export type ArticleImage = { name: string; contentType: string; bytes: Uint8Arra
 export type StoredArticleImage = { key: string; name: string; contentType: string };
 
 const MiB = 1024 * 1024;
-const limit = (name: string, fallback: number, max: number): number => {
+const maxBytesFromEnv = (): number => {
+  const name = "ARTICLE_IMAGE_MAX_BYTES";
   const raw = process.env[name];
+  const fallback = 5 * MiB;
+  const max = 25 * MiB;
   if (!raw || !/^\d+$/.test(raw)) return fallback;
   const value = Number(raw);
   return Number.isSafeInteger(value) && value >= 1 && value <= max ? value : fallback;
 };
 
 export function getArticleImageLimits() {
-  return {
-    maxCount: limit("ARTICLE_IMAGE_MAX_COUNT", 10, 50),
-    maxBytes: limit("ARTICLE_IMAGE_MAX_BYTES", 5 * MiB, 25 * MiB),
-    maxTotalBytes: limit("ARTICLE_IMAGE_MAX_TOTAL_BYTES", 25 * MiB, 100 * MiB),
-  };
-}
-
-export function getArticleUploadMaxBytes(): number {
-  return 1024 * 1024 + getArticleImageLimits().maxTotalBytes + 64 * 1024;
+  return { maxBytes: maxBytesFromEnv() };
 }
 
 function storageDirectory(): string {
@@ -63,12 +58,8 @@ function validateImage(image: ArticleImage): string {
 
 export function validateArticleImageLimits(images: ReadonlyArray<{ size: number }>): void {
   const limits = getArticleImageLimits();
-  if (images.length > limits.maxCount) throw new AuthError("INVALID_INPUT", `每篇文章最多上传 ${limits.maxCount} 张图片。`);
   if (images.some((image) => image.size > limits.maxBytes)) {
     throw new AuthError("INVALID_INPUT", `图片仅支持 JPEG、PNG 或 WebP，单张不能超过 ${Math.ceil(limits.maxBytes / MiB)} MB。`);
-  }
-  if (images.reduce((total, image) => total + image.size, 0) > limits.maxTotalBytes) {
-    throw new AuthError("INVALID_INPUT", `单次图片上传总量不能超过 ${Math.ceil(limits.maxTotalBytes / MiB)} MB。`);
   }
 }
 

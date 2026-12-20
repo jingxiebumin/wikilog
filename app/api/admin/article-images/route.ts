@@ -3,13 +3,10 @@ import { requireSession } from "@/lib/auth/service";
 import { adminErrorResponse } from "@/lib/auth/route-utils";
 import { recordArticleImageUpload } from "@/lib/articles/repository";
 import { removeArticleImage, storeArticleImages } from "@/lib/articles/image-storage";
-import { enforceAdminManageRateLimit } from "@/lib/auth/admin-manage-rate-limit";
-import { requestMeta } from "@/lib/auth/http";
 
 export async function POST(request: Request) {
   try {
     const actor = await requireSession({ admin: true });
-    await enforceAdminManageRateLimit("article-image-upload", requestMeta(request).ip ?? "unknown");
     const form = await request.formData();
     const image = form.get("image");
     if (!(image instanceof File) || image.size === 0) return NextResponse.json({ error: "请选择图片。" }, { status: 400 });

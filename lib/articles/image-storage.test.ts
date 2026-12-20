@@ -48,28 +48,26 @@ describe("article image storage", () => {
     expect(await readArticleImage(stored.key)).toMatchObject({ contentType: "image/png" });
   });
 
-  it("enforces upload count, total size and duplicate-name limits", async () => {
+  it("allows more than ten images while enforcing duplicate-name and per-image size limits", async () => {
     await configureStorage();
     const { storeArticleImages } = await import("./image-storage");
     const base = { name: "same.png", contentType: "image/png", bytes: png };
     await expect(storeArticleImages([base, base])).rejects.toMatchObject({ code: "INVALID_INPUT" });
-    await expect(storeArticleImages(Array.from({ length: 11 }, (_, index) => ({ ...base, name: `${index}.png` }))))
-      .rejects.toMatchObject({ code: "INVALID_INPUT" });
+    const stored = await storeArticleImages(Array.from({ length: 11 }, (_, index) => ({ ...base, name: `${index}.png` })));
+    expect(stored).toHaveLength(11);
     await expect(storeArticleImages([{ ...base, bytes: new Uint8Array(5 * 1024 * 1024 + 1) }]))
       .rejects.toMatchObject({ code: "INVALID_INPUT" });
   });
 
-  it("uses bounded environment overrides for count, per-image and total byte limits", async () => {
+  it("uses a bounded environment override for the per-image byte limit", async () => {
     await configureStorage();
-    vi.stubEnv("ARTICLE_IMAGE_MAX_COUNT", "1");
     vi.stubEnv("ARTICLE_IMAGE_MAX_BYTES", "10");
-    vi.stubEnv("ARTICLE_IMAGE_MAX_TOTAL_BYTES", "12");
     const { getArticleImageLimits, storeArticleImages } = await import("./image-storage");
-    expect(getArticleImageLimits()).toEqual({ maxCount: 1, maxBytes: 10, maxTotalBytes: 12 });
+    expect(getArticleImageLimits()).toEqual({ maxBytes: 10 });
     await expect(storeArticleImages([{ name: "chart.png", contentType: "image/png", bytes: png }]))
       .rejects.toMatchObject({ code: "INVALID_INPUT" });
 
-    vi.stubEnv("ARTICLE_IMAGE_MAX_COUNT", "1000");
-    expect(getArticleImageLimits().maxCount).toBe(10);
+    vi.stubEnv("ARTICLE_IMAGE_MAX_BYTES", String(26 * 1024 * 1024));
+    expect(getArticleImageLimits().maxBytes).toBe(5 * 1024 * 1024);
   });
 });
