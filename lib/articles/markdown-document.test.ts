@@ -1,7 +1,54 @@
 import { describe, expect, it } from "vitest";
-import { articleContentToMarkdown, markdownToRichText } from "./markdown-document";
+import { articleContentToMarkdown, markdownForClipboard, markdownToRichText } from "./markdown-document";
 
 describe("markdownToRichText", () => {
+  it("copies local image destinations with the current origin while preserving external URLs and code examples", () => {
+    const source = "![站内](/api/article-images/diagram.png)\n![本地](/images/a.png)\n![外部](https://cdn.example.test/a.png)\n\n`![示例](/api/article-images/example.png)`\n\n```md\n![示例](/api/article-images/example.png)\n```";
+    expect(markdownForClipboard(source, "https://blog.example.test")).toBe("![站内](https://blog.example.test/api/article-images/diagram.png)\n![本地](https://blog.example.test/images/a.png)\n![外部](https://cdn.example.test/a.png)\n\n`![示例](/api/article-images/example.png)`\n\n```md\n![示例](/api/article-images/example.png)\n```");
+  });
+
+  it("merges consecutive quote lines and separates paragraphs at an empty quote line", () => {
+    expect(markdownToRichText("> **第一行**\n> 第二行\n>\n> `code` 和 [链接](http://example.test)").blocks).toEqual([
+      { type: "blockquote", content: [
+        { type: "paragraph", content: [{ type: "text", text: "第一行", marks: ["bold"] }, { type: "text", text: " 第二行" }] },
+        { type: "paragraph", content: [{ type: "text", text: "code", marks: ["code"] }, { type: "text", text: " 和 " }, { type: "text", text: "链接", marks: [{ type: "link", href: "http://example.test" }] }] },
+      ] },
+    ]);
+  });
+
+  it("round trips aligned tables with escaped pipes and inline formatting", () => {
+    const markdown = "| **名称** | 左 | 中 | 右 |\n| --- | :--- | :---: | ---: |\n| A\\|B | `x` | ~~旧~~ | [链接](http://example.test) |";
+    const document = markdownToRichText(markdown);
+    expect(document.blocks[0]).toMatchObject({ type: "table", alignments: [null, "left", "center", "right"], rows: [[[{ type: "text", text: "A|B" }], [{ type: "text", text: "x", marks: ["code"] }], [{ type: "text", text: "旧", marks: ["strike"] }], [{ type: "text", text: "链接", marks: [{ type: "link", href: "http://example.test" }] }]]] });
+    expect(articleContentToMarkdown(document)).toBe(markdown);
+    expect(markdownToRichText(articleContentToMarkdown(document))).toEqual(document);
+  });
+
+  it("pads short table rows and discards cells beyond the header width", () => {
+    expect(markdownToRichText("| A | B |\n| --- | --- |\n| short |\n| one | two | extra |").blocks[0]).toMatchObject({
+      type: "table", rows: [
+        [[{ type: "text", text: "short" }], []],
+        [[{ type: "text", text: "one" }], [{ type: "text", text: "two" }]],
+      ],
+    });
+  });
+
+  it.each(["| A | B |\n| --- | invalid |", "| A | B |\n| --- |", "plain\n---", "| | |\n| --- | --- |"])("only recognizes a valid table header and delimiter pair %s", (markdown) => {
+    expect(markdownToRichText(markdown).blocks.some((block) => block.type === "table")).toBe(false);
+  });
+
+  it("keeps frontmatter separate from horizontal rules and supports fourth-level headings and HTTP links", () => {
+    const document = markdownToRichText("---\ntitle: 导入标题\n---\n\n#### 小节\n\n---\n\n[HTTP](http://example.test) ~~删除~~");
+    expect(document.blocks.map((block) => block.type)).toEqual(["heading", "horizontalRule", "paragraph"]);
+    expect(document.blocks[0]).toMatchObject({ type: "heading", level: 4 });
+    expect(articleContentToMarkdown(document)).toBe("#### 小节\n\n---\n\n[HTTP](http://example.test) ~~删除~~");
+  });
+
+  it("rejects an unclosed fence with its opening line while allowing incomplete editor previews", () => {
+    expect(() => markdownToRichText("## 示例\n\n```c++\nint main() {}" )).toThrow("第 3 行");
+    expect(markdownToRichText("```c#\nvar ready = true;", { allowUnclosedCode: true }).blocks[0]).toEqual({ type: "codeBlock", language: "c#", code: "var ready = true;" });
+  });
+
   it("converts supported Markdown blocks and inline marks into the publish document", () => {
     expect(markdownToRichText([
       "## 标题",

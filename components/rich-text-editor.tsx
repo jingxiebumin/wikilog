@@ -22,7 +22,7 @@ function blockFromJson(node: JSONContent): RichTextBlock[] {
   if (node.type === "paragraph") return [{ type: "paragraph", content: inlineFromJson(node.content) }];
   if (node.type === "heading") {
     const level = node.attrs?.level;
-    if (level !== 1 && level !== 2 && level !== 3) return [];
+    if (level !== 1 && level !== 2 && level !== 3 && level !== 4) return [];
     return [{ type: "heading", level, content: inlineFromJson(node.content) }];
   }
   if (node.type === "bulletList" || node.type === "orderedList") {
@@ -64,6 +64,12 @@ function blockToJson(block: RichTextBlock): JSONContent {
   };
   if (block.type === "blockquote") return { type: "blockquote", content: block.content.map(blockToJson) };
   if (block.type === "codeBlock") return { type: "codeBlock", attrs: { language: block.language ?? null }, content: block.code ? [{ type: "text", text: block.code }] : [] };
+  if (block.type === "horizontalRule") return { type: "horizontalRule" };
+  if (block.type === "table") {
+    const rows = [block.headers, ...block.rows];
+    const text = rows.map((row) => row.map((cell) => cell.map(({ text: value }) => value).join("")).join(" | ")).join("; ");
+    return { type: "paragraph", content: [{ type: "text", text }] };
+  }
   return { type: "image", attrs: {
     src: block.source.kind === "managed" ? `/api/article-images/${block.source.key}` : block.source.url,
     alt: block.alt,

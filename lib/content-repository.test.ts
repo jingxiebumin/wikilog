@@ -127,6 +127,31 @@ describe("PostgreSQL public content repository", () => {
     await expect(findPublishedArticleFromDatabase("deleted")).resolves.toBeUndefined();
   });
 
+  it("normalizes saved legacy code blocks for public reads", async () => {
+    const article = await createArticle({ slug: "legacy-code", title: "旧代码", contentText: "int main() {}" });
+    await database.query("UPDATE article_versions SET content = $2::jsonb WHERE id = $1", [article.versionId, JSON.stringify({ version: 1, blocks: [{ type: "codeBlock", attrs: { language: "c++" }, content: [{ type: "text", text: "int main() {}" }] }] })]);
+    expect(await findPublishedArticleFromDatabase("legacy-code")).toMatchObject({ body: { version: 1, blocks: [{ type: "codeBlock", language: "c++", code: "int main() {}" }] } });
+  });
+
+  it.each([
+    { version: 1, blocks: [{ type: "codeBlock", code: null }] },
+    { version: 1, blocks: [{ type: "table", headers: [] }] },
+    [{ type: "list", items: null }],
+  ])("falls back to content_text for a malformed body without breaking article lists or details", async (content) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await createArticle({ slug: "healthy", title: "正常文章", contentText: "正常正文" });
+      const article = await createArticle({ slug: "broken", title: "异常正文", contentText: "保留纯文本 <script>literal</script>" });
+      await database.query("UPDATE article_versions SET content = $2::jsonb WHERE id = $1", [article.versionId, JSON.stringify(content)]);
+      const page = await listPublishedArticlePageFromDatabase("all");
+      expect(page.totalCount).toBe(2);
+      expect(page.articles.find((item) => item.slug === "broken")?.body).toEqual([{ type: "paragraph", text: "保留纯文本 <script>literal</script>" }]);
+      expect(await findPublishedArticleFromDatabase("broken")).toMatchObject({ body: [{ type: "paragraph", text: "保留纯文本 <script>literal</script>" }] });
+      expect((await listPublishedArticlesFromDatabase()).length).toBe(2);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("article"), expect.objectContaining({ articleId: article.articleId }));
+    } finally { log.mockRestore(); }
+  });
+
   it("pages published articles and filters the page by category", async () => {
     await database.query("INSERT INTO categories (id, slug, name) VALUES ('00000000-0000-0000-0000-000000000002', 'systems', '系统设计')");
     await createArticle({ slug: "engineering-new", title: "工程新文", contentText: "正文", publishedAt: "2026-10-03" });

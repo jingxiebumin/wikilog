@@ -2,9 +2,10 @@ import "server-only";
 import type { QueryResultRow } from "pg";
 import { pool } from "@/lib/db";
 import { getArticleText, type Article, type Category, type SearchResult } from "@/lib/content";
-import { validateRichTextDocument, type RichTextDocument } from "@/lib/articles/rich-text";
+import { readStoredArticleContent } from "@/lib/articles/stored-content";
 
 type ArticleRow = QueryResultRow & {
+  article_id: string;
   slug: string;
   title: string;
   summary: string;
@@ -16,11 +17,13 @@ type ArticleRow = QueryResultRow & {
   read_minutes: number;
   cover: Article["cover"];
   content: Article["body"];
+  content_text: string;
   favorite_count: number;
 };
 
 const articleSelect = (versionJoin: string, versionFilter: string) => `
   SELECT
+    a.id AS article_id,
     a.slug,
     v.title,
     v.summary,
@@ -32,6 +35,7 @@ const articleSelect = (versionJoin: string, versionFilter: string) => `
     v.read_minutes,
     v.cover,
     v.content,
+    v.content_text,
     COUNT(DISTINCT f.id) FILTER (WHERE f.del_flag = false) AS favorite_count
   FROM articles a
   JOIN article_versions v
@@ -59,11 +63,6 @@ const groupByArticle = `
   ORDER BY v.published_at DESC, v.created_at DESC
 `;
 
-const safeArticleContent = (value: ArticleRow["content"]): Article["body"] => {
-  if (Array.isArray(value)) return value;
-  return validateRichTextDocument(value, { allowLegacyExternalImages: true }) as RichTextDocument;
-};
-
 const mapArticle = (row: ArticleRow): Article => ({
   slug: row.slug,
   title: row.title,
@@ -75,7 +74,7 @@ const mapArticle = (row: ArticleRow): Article => ({
   tags: row.tags,
   readMinutes: row.read_minutes,
   cover: row.cover,
-  body: safeArticleContent(row.content),
+  body: readStoredArticleContent(row.content, row.content_text, row.article_id),
   favoriteCount: row.favorite_count ?? 0,
 });
 

@@ -26,6 +26,13 @@ export async function POST(request: Request) {
     const actor = await requireSession({ admin: true });
     const form = await request.formData();
     const contentRaw = form.get("content");
+    let sourceMdx = form.get("sourceMdx");
+    // JSON encoding preserves exact line endings across multipart serialization.
+    if (form.get("sourceMdxEncoding") === "json" && typeof sourceMdx === "string") {
+      try { sourceMdx = JSON.parse(sourceMdx); } catch { throw new AuthError("INVALID_INPUT", "Markdown 源文编码无效。"); }
+    }
+    if (sourceMdx !== null && typeof sourceMdx !== "string") throw new AuthError("INVALID_INPUT", "Markdown 源文必须是文本。");
+    if (typeof sourceMdx === "string" && !sourceMdx.trim()) throw new AuthError("INVALID_INPUT", "正文不能为空。");
     if (typeof contentRaw !== "string" || !contentRaw.trim()) throw new AuthError("INVALID_INPUT", "正文不能为空。");
     const tags = form.getAll("tags").map(String);
     const temporaryImageKeys = form.getAll("uploadedImageKey").filter((value): value is string => typeof value === "string");
@@ -37,7 +44,7 @@ export async function POST(request: Request) {
     const articleId = await adminSaveCurrentArticle(actor, {
       id, title: String(form.get("title") ?? ""), summary: String(form.get("summary") ?? ""),
       category: String(form.get("category") ?? ""), tags, publishedAt: String(form.get("publishedAt") ?? ""),
-      content, temporaryImageKeys, meta: requestMeta(request),
+      content, sourceMdx: sourceMdx ?? undefined, temporaryImageKeys, meta: requestMeta(request),
     });
     return NextResponse.json({ id: articleId }, { status: id ? 200 : 201 });
   } catch (error) {

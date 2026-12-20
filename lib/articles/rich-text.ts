@@ -7,13 +7,16 @@ export type RichTextMark =
 
 export type RichTextInline = { type: "text"; text: string; marks?: RichTextMark[] };
 export type RichTextInlineContent = RichTextInline[];
+export type RichTextTableAlignment = "left" | "center" | "right" | null;
 
 export type RichTextBlock =
   | { type: "paragraph"; content: RichTextInlineContent }
-  | { type: "heading"; level: 1 | 2 | 3; content: RichTextInlineContent }
+  | { type: "heading"; level: 1 | 2 | 3 | 4; content: RichTextInlineContent }
   | { type: "bulletList"; items: Array<{ content: RichTextInlineContent }> }
   | { type: "orderedList"; items: Array<{ content: RichTextInlineContent }> }
   | { type: "blockquote"; content: RichTextBlock[] }
+  | { type: "table"; alignments: RichTextTableAlignment[]; headers: RichTextInlineContent[]; rows: RichTextInlineContent[][] }
+  | { type: "horizontalRule" }
   | { type: "codeBlock"; language?: string; code: string }
   | { type: "image"; source: { kind: "managed"; key: string } | { kind: "external"; url: string }; alt: string; caption?: string };
 
@@ -57,6 +60,24 @@ const codeValue = (value: unknown): string => {
   return value as string;
 };
 
+export function normalizeRichTextDocument(value: unknown): unknown {
+  if (!isRecord(value) || !Array.isArray(value.blocks)) return value;
+  const normalizeBlock = (item: unknown): unknown => {
+    if (!isRecord(item)) return item;
+    if (item.type === "codeBlock" && item.code === undefined && Array.isArray(item.content)) {
+      const attrs = isRecord(item.attrs) ? item.attrs : {};
+      const code = item.content.map((child: unknown) => {
+        if (!isRecord(child) || child.type !== "text" || typeof child.text !== "string") return fail("旧代码块文本节点无效。");
+        return child.text;
+      }).join("");
+      return { type: "codeBlock", language: item.language ?? (typeof attrs.language === "string" ? attrs.language : undefined), code };
+    }
+    if (item.type === "blockquote" && Array.isArray(item.content)) return { ...item, content: item.content.map(normalizeBlock) };
+    return item;
+  };
+  return { ...value, blocks: value.blocks.map(normalizeBlock) };
+}
+
 const inlineContent = (value: unknown): RichTextInlineContent => {
   if (!Array.isArray(value) || value.length > 10_000) fail("行内内容格式无效。");
   const items = value as unknown[];
@@ -67,7 +88,7 @@ const inlineContent = (value: unknown): RichTextInlineContent => {
       if (!Array.isArray(itemRecord.marks) || itemRecord.marks.length > 5) fail("文本标记格式无效。");
       return (itemRecord.marks as unknown[]).map((mark: unknown): RichTextMark => {
         if (typeof mark === "string" && ["bold", "italic", "strike", "code"].includes(mark)) return mark as RichTextMark;
-        if (isRecord(mark) && mark.type === "link" && typeof mark.href === "string" && /^https:\/\/[^\s<>]+$/i.test(mark.href)) {
+        if (isRecord(mark) && mark.type === "link" && typeof mark.href === "string" && /^https?:\/\/[^\s<>]+$/i.test(mark.href)) {
           return { type: "link", href: mark.href };
         }
         return fail("文本标记或链接不受支持。");
@@ -86,8 +107,8 @@ const block = (value: unknown, options: RichTextValidationOptions): RichTextBloc
     case "paragraph":
       return { type: "paragraph", content: inlineContent(record.content) };
     case "heading":
-      if (record.level !== 1 && record.level !== 2 && record.level !== 3) fail("标题级别不受支持。");
-      return { type: "heading", level: record.level as 1 | 2 | 3, content: inlineContent(record.content) };
+      if (record.level !== 1 && record.level !== 2 && record.level !== 3 && record.level !== 4) fail("标题级别不受支持。");
+      return { type: "heading", level: record.level as 1 | 2 | 3 | 4, content: inlineContent(record.content) };
     case "bulletList":
     case "orderedList": {
       if (!Array.isArray(record.items) || record.items.length === 0) fail("列表不能为空。");
@@ -99,6 +120,19 @@ const block = (value: unknown, options: RichTextValidationOptions): RichTextBloc
     case "blockquote":
       if (!Array.isArray(record.content) || record.content.length === 0) fail("引用不能为空。");
       return { type: "blockquote", content: (record.content as unknown[]).map((item) => block(item, options)) };
+    case "table": {
+      if (!Array.isArray(record.alignments) || !Array.isArray(record.headers) || !Array.isArray(record.rows) || record.headers.length === 0) fail("表格格式无效。");
+      const alignments = (record.alignments as unknown[]).map((value): RichTextTableAlignment => value === null || value === "left" || value === "center" || value === "right" ? value : fail("表格对齐方式无效。"));
+      if (alignments.length !== (record.headers as unknown[]).length) fail("表格列数与表头不一致。");
+      const headers = (record.headers as unknown[]).map(inlineContent);
+      const rows = (record.rows as unknown[]).map((row) => {
+        if (!Array.isArray(row) || row.length !== headers.length) fail("表格行列数不一致。");
+        return (row as unknown[]).map(inlineContent);
+      });
+      return { type: "table", alignments, headers, rows };
+    }
+    case "horizontalRule":
+      return { type: "horizontalRule" };
     case "codeBlock":
       return {
         type: "codeBlock",
@@ -129,7 +163,8 @@ export function validateRichTextDocument(value: unknown, options: RichTextValida
   if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.blocks) || value.blocks.length === 0) {
     fail("正文必须是版本 1 的结构化文档。");
   }
-  return { version: 1, blocks: ((value as Record<string, unknown>).blocks as unknown[]).map((item) => block(item, options)) };
+  const normalized = normalizeRichTextDocument(value) as Record<string, unknown>;
+  return { version: 1, blocks: (normalized.blocks as unknown[]).map((item) => block(item, options)) };
 }
 
 const inlineText = (content: RichTextInlineContent) => content.map(({ text }) => text).join("");
@@ -141,6 +176,10 @@ function collect(blocks: RichTextBlock[], images: string[], out: string[]): void
       if (item.caption) out.push(item.caption);
       if (item.source.kind === "managed") images.push(item.source.key);
     } else if (item.type === "codeBlock") out.push(item.code);
+    else if (item.type === "table") {
+      item.headers.forEach((cell) => out.push(inlineText(cell)));
+      item.rows.forEach((row) => row.forEach((cell) => out.push(inlineText(cell))));
+    } else if (item.type === "horizontalRule") out.push("");
     else if (item.type === "bulletList" || item.type === "orderedList") item.items.forEach(({ content }) => out.push(inlineText(content)));
     else if (item.type === "blockquote") collect(item.content, images, out);
     else if (item.type === "paragraph" || item.type === "heading") out.push(inlineText(item.content));

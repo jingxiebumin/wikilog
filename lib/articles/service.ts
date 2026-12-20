@@ -2,6 +2,7 @@ import "server-only";
 import type { Session } from "@/lib/auth/types";
 import { AuthError } from "@/lib/auth/errors";
 import { projectRichText, validateRichTextDocument } from "./rich-text";
+import { MarkdownSyntaxError, markdownToRichText } from "./markdown-document";
 import { findArticleImageAccess, forgetOwnedArticleImageUploads } from "./repository";
 import { findCurrentArticle, getArticleCategories, getArticleFormOptions, listAdminArticles, listCurrentArticles, saveCurrentArticle, setArticleVisibility, type ArticleListOptions } from "./repository";
 import { enforceAdminManageRateLimit } from "@/lib/auth/admin-manage-rate-limit";
@@ -34,14 +35,14 @@ export async function adminCurrentArticle(actor: Session, id: string) {
 
 export async function adminSaveCurrentArticle(actor: Session, input: {
   id?: string; title: string; summary?: string; category: string; tags?: string[]; publishedAt: string;
-  content: unknown; temporaryImageKeys?: string[]; meta?: RequestMeta;
+  content: unknown; sourceMdx?: string; temporaryImageKeys?: string[]; meta?: RequestMeta;
 }) {
   requireAdmin(actor);
   let cleanupKeys = [...new Set(input.temporaryImageKeys ?? [])];
   try {
     await enforceAdminManageRateLimit(`article:${input.id ?? "create"}`, input.meta?.ip ?? "unknown");
     const categories = await getArticleCategories();
-    const content = validateRichTextDocument(input.content);
+    const content = validateRichTextDocument(input.sourceMdx === undefined ? input.content : markdownToRichText(input.sourceMdx));
     const projection = projectRichText(content);
     cleanupKeys = [...new Set([...cleanupKeys, ...projection.managedImageKeys])];
     const title = input.title.trim();
@@ -55,14 +56,14 @@ export async function adminSaveCurrentArticle(actor: Session, input: {
     const suppliedSummary = (input.summary ?? "").trim();
     if (suppliedSummary.length > 500) throw new AuthError("INVALID_INPUT", "摘要不能超过 500 个字符。");
     const summary = suppliedSummary || projection.summary;
-    const saved = await saveCurrentArticle({ slug: "", title, summary, publishedAt: input.publishedAt.trim(), category, tags, content, contentText: projection.text, readMinutes: projection.readMinutes, cover: "content", sourceMdx: "", sourceFilename: "", articleId: input.id, managedImageKeys: projection.managedImageKeys }, actor.id);
+    const saved = await saveCurrentArticle({ slug: "", title, summary, publishedAt: input.publishedAt.trim(), category, tags, content, contentText: projection.text, readMinutes: projection.readMinutes, cover: "content", sourceMdx: input.sourceMdx ?? "", sourceFilename: "", articleId: input.id, managedImageKeys: projection.managedImageKeys }, actor.id);
     const unusedUploads = cleanupKeys.filter((key) => !projection.managedImageKeys.includes(key));
     if (unusedUploads.length) await discardNewRichTextImages(unusedUploads, actor.id);
     await removeOrQueueArticleImages(saved.removedImageKeys);
     return saved.articleId;
   } catch (error) {
     if (cleanupKeys.length) await discardNewRichTextImages(cleanupKeys, actor.id);
-    if (error instanceof Error && error.name === "RichTextValidationError") throw new AuthError("INVALID_INPUT", error.message);
+    if (error instanceof MarkdownSyntaxError || (error instanceof Error && error.name === "RichTextValidationError")) throw new AuthError("INVALID_INPUT", error.message);
     throw error;
   }
 }

@@ -3,7 +3,7 @@ import type { RichTextBlock, RichTextDocument, RichTextInlineContent } from "@/l
 import type React from "react";
 import Image from "next/image";
 
-export type ArticleHeading = { id: string; text: string; level: 2 | 3 };
+export type ArticleHeading = { id: string; text: string; level: 2 | 3 | 4 };
 type ArticleContentBlocks = ArticleBlock[] | RichTextDocument;
 
 const inlineText = (content: RichTextInlineContent) => content.map(({ text }) => text).join("");
@@ -24,7 +24,7 @@ function createHeadingId(text: string, fallbackIndex: number, usedIds: Set<strin
 export function getArticleHeadings(content: ArticleContentBlocks): ArticleHeading[] {
   const usedIds = new Set<string>();
   const headings: ArticleHeading[] = [];
-  const addHeading = (text: string, level: 2 | 3, fallbackIndex: number) => {
+  const addHeading = (text: string, level: 2 | 3 | 4, fallbackIndex: number) => {
     headings.push({ id: createHeadingId(text, fallbackIndex, usedIds), text, level });
   };
 
@@ -96,7 +96,7 @@ function renderRichTextBlocks(blocks: RichTextBlock[], headings: ArticleHeading[
   const nodes = blocks.map((block, index) => {
     if (block.type === "paragraph") return <p key={index}>{inlineNodes(block.content)}</p>;
     if (block.type === "heading") {
-      const Tag = block.level === 1 ? "h1" : block.level === 3 ? "h3" : "h2";
+      const Tag = block.level === 1 ? "h1" : block.level === 4 ? "h4" : block.level === 3 ? "h3" : "h2";
       const heading = block.level === 1 ? undefined : headings[headingIndex++];
       return <Tag id={heading?.id} key={index}>{inlineNodes(block.content)}</Tag>;
     }
@@ -109,7 +109,14 @@ function renderRichTextBlocks(blocks: RichTextBlock[], headings: ArticleHeading[
       headingIndex = nested.nextHeadingIndex;
       return <blockquote key={index}>{nested.nodes}</blockquote>;
     }
-    if (block.type === "codeBlock") return <pre key={index}><code data-language={block.language}>{block.code}</code></pre>;
+    if (block.type === "codeBlock") return <pre data-language={block.language} key={index}><code data-language={block.language}>{block.code}</code></pre>;
+    if (block.type === "horizontalRule") return <hr key={index} />;
+    if (block.type === "table") return <div className="article-table-scroll" key={index} role="region" aria-label="文章表格" tabIndex={0}>
+      <table>
+        <thead><tr>{block.headers.map((cell, cellIndex) => <th key={cellIndex} scope="col" style={{ textAlign: block.alignments[cellIndex] ?? undefined }}>{inlineNodes(cell)}</th>)}</tr></thead>
+        <tbody>{block.rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex} style={{ textAlign: block.alignments[cellIndex] ?? undefined }}>{inlineNodes(cell)}</td>)}</tr>)}</tbody>
+      </table>
+    </div>;
     if (block.type !== "image") return null;
     const src = block.source.kind === "managed" ? `/api/article-images/${encodeURIComponent(block.source.key)}` : block.source.url;
     return <figure className="article-inline-image" key={index}><Image alt={block.alt} height={900} src={src} unoptimized width={1200} />{block.caption ? <figcaption>{block.caption}</figcaption> : null}</figure>;

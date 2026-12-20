@@ -6,13 +6,13 @@ import { RichArticleBody } from "@/components/article-body";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { FORM_CONTROL_CLASS, FORM_SELECT_CLASS, TEXTAREA_CONTROL_CLASS } from "@/components/ui/FormControls";
 import type { ArticleContent } from "@/lib/content";
-import { articleContentToMarkdown, markdownToRichText } from "@/lib/articles/markdown-document";
+import { articleContentToMarkdown, markdownForClipboard, markdownToRichText } from "@/lib/articles/markdown-document";
 import { toast } from "@/components/toast";
 
 type Option = { slug: string; name: string };
 type Draft = { title: string; markdown: string; summary: string; category: string; tags: string[]; publishedAt: string; uploadedImageKeys: string[] };
 
-type InitialArticle = { id: string; title: string; summary: string; category: string; tags: string[]; publishedAt: string; content: ArticleContent };
+type InitialArticle = { id: string; title: string; summary: string; category: string; tags: string[]; publishedAt: string; content: ArticleContent; sourceMdx?: string };
 const localDate = () => {
   const date = new Date();
   date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
@@ -26,7 +26,7 @@ function ToolbarButton({ label, onClick, children }: { label: string; onClick: (
 export function AdminMarkdownEditor({ categories, tags, initialArticle }: { categories: Option[]; tags: Option[]; initialArticle?: InitialArticle }) {
   const draftKey = `wikilog-admin-markdown-${initialArticle?.id ?? "new"}-draft`;
   const [draft, setDraft] = useState<Draft>(() => initialArticle
-    ? { title: initialArticle.title, markdown: articleContentToMarkdown(initialArticle.content), summary: initialArticle.summary, category: initialArticle.category, tags: initialArticle.tags.slice(0, 2), publishedAt: initialArticle.publishedAt, uploadedImageKeys: [] }
+    ? { title: initialArticle.title, markdown: initialArticle.sourceMdx || articleContentToMarkdown(initialArticle.content), summary: initialArticle.summary, category: initialArticle.category, tags: initialArticle.tags.slice(0, 2), publishedAt: initialArticle.publishedAt, uploadedImageKeys: [] }
     : { title: "", markdown: "", summary: "", category: categories[0]?.slug ?? "", tags: [], publishedAt: localDate(), uploadedImageKeys: [] });
   const [hydrated, setHydrated] = useState(false);
   const [status, setStatus] = useState("草稿未保存");
@@ -37,7 +37,8 @@ export function AdminMarkdownEditor({ categories, tags, initialArticle }: { cate
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const syncingRef = useRef(false);
-  const content = useMemo(() => markdownToRichText(draft.markdown), [draft.markdown]);
+  const content = useMemo(() => markdownToRichText(draft.markdown, { allowUnclosedCode: true }), [draft.markdown]);
+  const hasFirstLevelHeading = content.blocks.some((block) => block.type === "heading" && block.level === 1);
   const lineCount = draft.markdown ? draft.markdown.split("\n").length : 1;
 
   useEffect(() => {
@@ -165,13 +166,16 @@ export function AdminMarkdownEditor({ categories, tags, initialArticle }: { cate
     }
     setBusy(true);
     try {
+      const validatedContent = markdownToRichText(draft.markdown);
       const form = new FormData();
       form.set("title", draft.title);
       if (initialArticle) form.set("id", initialArticle.id);
       form.set("summary", draft.summary);
       form.set("category", draft.category);
       form.set("publishedAt", draft.publishedAt);
-      form.set("content", JSON.stringify(content));
+      form.set("content", JSON.stringify(validatedContent));
+      form.set("sourceMdx", JSON.stringify(draft.markdown));
+      form.set("sourceMdxEncoding", "json");
       draft.tags.forEach((tag) => form.append("tags", tag));
       draft.uploadedImageKeys.forEach((key) => form.append("uploadedImageKey", key));
       const response = await fetch("/api/admin/articles", { method: "POST", body: form });
@@ -192,11 +196,31 @@ export function AdminMarkdownEditor({ categories, tags, initialArticle }: { cate
     }
   }
 
+  async function copyMarkdown() {
+    const text = markdownForClipboard(draft.markdown, window.location.origin);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success("Markdown 已复制");
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = document.execCommand("copy");
+      textarea.remove();
+      if (copied) toast.success("Markdown 已复制");
+      else toast.error("复制失败，请从 Markdown 编辑区选中全文复制。");
+    }
+  }
+
   return <div className="admin-markdown-page mx-auto flex h-full w-full max-w-[1360px] items-center px-6 py-4">
     <GlassCard className="admin-markdown-editor flex h-[calc(100vh-5.5rem)] w-full flex-col overflow-hidden" variant="admin">
     <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-zinc-200 bg-white px-4 md:px-6">
       <input aria-label="文章标题" className="min-w-0 flex-1 border-0 bg-transparent text-xl font-semibold text-gray-900 placeholder:text-zinc-400 focus:outline-none md:text-2xl" maxLength={160} onChange={(event) => update({ title: event.target.value })} placeholder="输入文章标题..." value={draft.title} />
       <div className="relative flex shrink-0 items-center gap-3">
+        <button className="rounded-lg border border-zinc-200 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50" onClick={() => void copyMarkdown()} type="button">复制 Markdown</button>
         <span aria-live="polite" className="hidden text-xs text-zinc-400 sm:inline">{newArticleId ? "已发布" : status}</span>
         {newArticleId ? <a className="text-xs font-medium text-[#1B4332] hover:underline" href={`/admin/articles/${encodeURIComponent(newArticleId)}/preview`}>查看预览</a> : null}
         <button className="rounded-lg bg-[#1B4332] px-5 py-2 text-sm font-medium text-[#ECFDF5] transition-colors hover:bg-[#143326] disabled:opacity-50" disabled={busy || Boolean(newArticleId)} onClick={() => setPublishOpen((open) => !open)} type="button">{initialArticle ? "保存更新" : "发布"}</button>
@@ -231,11 +255,13 @@ export function AdminMarkdownEditor({ categories, tags, initialArticle }: { cate
           <ToolbarButton label="代码块" onClick={() => insertSyntax("```text\n", "\n```\n")}><Code2 size={16} /></ToolbarButton>
           <ToolbarButton label="链接" onClick={addLink}><Link2 size={16} /></ToolbarButton>
           <ToolbarButton label="图片" onClick={addImage}><ImagePlus size={16} /></ToolbarButton>
+          <ToolbarButton label="表格" onClick={() => insertText("\n\n| 列一 | 列二 |\n| --- | --- |\n| 内容 | 内容 |\n\n")}><span className="px-1 text-xs">表格</span></ToolbarButton>
           <span className="mx-1 h-5 border-l border-zinc-200" />
           <ToolbarButton label="撤销" onClick={() => document.execCommand("undo")}><Undo2 size={16} /></ToolbarButton>
           <ToolbarButton label="重做" onClick={() => document.execCommand("redo")}><Redo2 size={16} /></ToolbarButton>
         </div>
         <textarea aria-label="Markdown 正文" className="min-h-0 w-full flex-1 resize-none overflow-y-auto thin-scrollbar p-6 font-mono text-sm leading-relaxed text-zinc-800 focus:outline-none" onChange={(event) => update({ markdown: event.target.value })} onPaste={pasteImage} onScroll={() => syncScrollFrom("editor")} placeholder="从这里开始写作，支持 Markdown 格式..." ref={editorRef} spellCheck={false} value={draft.markdown} />
+        {hasFirstLevelHeading ? <p className="m-0 shrink-0 border-t border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800" role="status">正文建议从 ## 开始，使用 ##、###、#### 组织章节。文章标题请填写在顶部标题栏。</p> : null}
         <div className="flex shrink-0 items-center justify-between border-t border-zinc-200 px-4 py-2 text-xs text-zinc-400"><span>{draft.markdown.length} 个字符 · {lineCount} 行</span><label className="flex items-center gap-2"><input checked={syncScroll} onChange={(event) => setSyncScroll(event.target.checked)} type="checkbox" />同步滚动</label></div>
       </section>
       <section className="h-full min-h-0 overflow-y-auto thin-scrollbar bg-white/40 p-6 md:p-8" aria-label="实时预览区" onScroll={() => syncScrollFrom("preview")} ref={previewRef}>

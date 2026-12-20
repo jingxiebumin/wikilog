@@ -29,7 +29,7 @@ export function ArticleToc({ headings }: { headings: ArticleHeading[] }) {
       <p className="article-aside-panel-title">文章目录</p>
       <ol>
         {headings.map((heading) => (
-          <li className={heading.level === 3 ? "article-toc-subitem" : undefined} key={heading.id}>
+          <li className={heading.level === 4 ? "article-toc-deepitem" : heading.level === 3 ? "article-toc-subitem" : undefined} key={heading.id}>
             <a aria-current={activeId === heading.id ? "location" : undefined} className={activeId === heading.id ? "is-active" : undefined} href={`#${heading.id}`}>
               {heading.text}
             </a>

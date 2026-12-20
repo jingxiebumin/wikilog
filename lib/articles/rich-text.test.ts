@@ -6,6 +6,35 @@ import {
 } from "./rich-text";
 
 describe("rich text domain seam", () => {
+  it("normalizes legacy codeBlock text nodes in quotes before validation without mutating the input", () => {
+    const legacy = { version: 1, blocks: [{ type: "blockquote", content: [
+      { type: "codeBlock", attrs: { language: "c#" }, content: [{ type: "text", text: "var " }, { type: "text", text: "ready = true;" }] },
+    ] }] };
+    expect(validateRichTextDocument(legacy)).toEqual({ version: 1, blocks: [{ type: "blockquote", content: [{ type: "codeBlock", language: "c#", code: "var ready = true;" }] }] });
+    expect(legacy.blocks[0].content[0]).toHaveProperty("content");
+    expect(() => validateRichTextDocument({ version: 1, blocks: [{ type: "codeBlock", content: [{ type: "image" }] }] })).toThrow("旧代码块文本节点无效");
+  });
+
+  it("validates table cells and includes header and body text in the search projection", () => {
+    const document = validateRichTextDocument({ version: 1, blocks: [
+      { type: "heading", level: 4, content: [{ type: "text", text: "详情" }] },
+      { type: "table", alignments: ["left", "right"], headers: [[{ type: "text", text: "名称" }], [{ type: "text", text: "链接" }]], rows: [
+        [[{ type: "text", text: "A|B", marks: ["strike"] }], [{ type: "text", text: "HTTP", marks: [{ type: "link", href: "http://example.test" }] }]],
+      ] },
+      { type: "horizontalRule" },
+    ] });
+    expect(projectRichText(document).text).toBe("详情 名称 链接 A|B HTTP");
+  });
+
+  it.each([
+    { type: "table", alignments: [], headers: [], rows: [] },
+    { type: "table", alignments: ["justify"], headers: [[]], rows: [] },
+    { type: "table", alignments: [null], headers: [[]], rows: [[[], []]] },
+    { type: "table", alignments: [null], headers: [[{ type: "text", text: "bad", marks: [{ type: "link", href: "javascript:alert(1)" }] }]], rows: [] },
+  ])("rejects malformed or unsafe table structures", (table) => {
+    expect(() => validateRichTextDocument({ version: 1, blocks: [table] })).toThrow(RichTextValidationError);
+  });
+
   it("validates the controlled document and derives one plain text projection", () => {
     const managedKey = `${"a".repeat(8)}-${"b".repeat(4)}-${"4"}${"c".repeat(3)}-${"8"}${"d".repeat(3)}-${"e".repeat(12)}.png`;
     const document = validateRichTextDocument({

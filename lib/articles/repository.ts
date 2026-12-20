@@ -4,7 +4,7 @@ import { pool } from "@/lib/db";
 import type { ArticleContent } from "@/lib/content";
 import type { ParsedArticle } from "./parser";
 import type { StoredArticleImage } from "./image-storage";
-import { validateRichTextDocument } from "./rich-text";
+import { readStoredArticleContent } from "./stored-content";
 
 type Db = NonNullable<typeof pool>;
 type AdminArticleVersion = Omit<ParsedArticle, "content"> & { content: ArticleContent; id: string; versionNumber: number; current: boolean; status: "draft" | "published" | "archived"; visibility: "visible" | "hidden" | "deleted"; sourceMdx: string };
@@ -17,14 +17,14 @@ type AdminArticleVersionRow = QueryResultRow & {
 };
 type CurrentArticleRow = QueryResultRow & {
   id: string; title: string; summary: string; published_at: string; category: string; tags: string[];
-  read_minutes: number; content: ArticleContent; source_mdx: string; source_filename: string;
+  read_minutes: number; content: ArticleContent; content_text: string; source_mdx: string; source_filename: string;
   created_at: string; visibility: "visible" | "hidden";
 };
 
 const currentArticleSelect = `
   SELECT a.public_id AS id, v.title, v.summary, v.published_at::text AS published_at, c.slug AS category,
     COALESCE(array_agg(DISTINCT t.slug) FILTER (WHERE t.slug IS NOT NULL), ARRAY[]::text[]) AS tags,
-    v.read_minutes, v.content, v.source_mdx, v.source_filename, a.created_at::text AS created_at,
+    v.read_minutes, v.content, v.content_text, v.source_mdx, v.source_filename, a.created_at::text AS created_at,
     CASE WHEN a.archived_at IS NULL THEN 'visible' ELSE 'hidden' END AS visibility
   FROM articles a JOIN article_versions v ON v.id = a.current_published_version_id
   JOIN categories c ON c.id = a.category_id
@@ -52,7 +52,7 @@ const database = (): Db => {
 function mapCurrentArticle(row: CurrentArticleRow): CurrentAdminArticle {
   return {
     id: row.id, title: row.title, summary: row.summary, publishedAt: row.published_at,
-    category: row.category, tags: row.tags, readMinutes: row.read_minutes, content: Array.isArray(row.content) ? row.content : validateRichTextDocument(row.content, { allowLegacyExternalImages: true }),
+    category: row.category, tags: row.tags, readMinutes: row.read_minutes, content: readStoredArticleContent(row.content, row.content_text, row.id),
     sourceMdx: row.source_mdx, sourceFilename: row.source_filename, createdAt: row.created_at,
     visibility: row.visibility,
   };
@@ -67,7 +67,7 @@ function mapAdminArticleVersion(row: AdminArticleVersionRow): AdminArticleVersio
     publishedAt: row.published_at,
     category: row.category,
     tags: row.tags,
-    content: Array.isArray(row.content) ? row.content : validateRichTextDocument(row.content, { allowLegacyExternalImages: true }),
+    content: readStoredArticleContent(row.content, row.content_text, row.slug),
     contentText: row.content_text,
     readMinutes: row.read_minutes,
     cover: "content",

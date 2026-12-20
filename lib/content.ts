@@ -282,6 +282,7 @@ export const getArticleText = (article: Article) =>
     : article.body.blocks.map((block) => {
       if (block.type === "bulletList" || block.type === "orderedList") return block.items.map((item) => item.content.map((inline) => inline.text).join("")).join(" ");
       if (block.type === "codeBlock") return block.code;
+      if (block.type === "table") return [block.headers, ...block.rows].flat().map((cell) => cell.map((inline) => inline.text).join("")).join(" ");
       if (block.type === "image") return [block.alt, block.caption].filter(Boolean).join(" ");
       if (block.type === "blockquote") return block.content.map((nested) => nested.type === "paragraph" || nested.type === "heading" ? nested.content.map((inline) => inline.text).join("") : "").join(" ");
       if (block.type === "paragraph" || block.type === "heading") return block.content.map((inline) => inline.text).join("");
