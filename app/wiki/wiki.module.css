@@ -214,6 +214,7 @@
 }
 
 .edgeActive { stroke: #1b4332; stroke-width: 2.5; }
+.edgeCrossCategory { fill: none; stroke: #64748b; stroke-width: 2.2; }
 .edgeMuted { opacity: 0.12; }
 
 .node {
@@ -438,4 +439,76 @@
   background: rgb(2 44 34 / 4%);
   border: 1px solid rgb(6 95 70 / 10%);
   border-radius: 12px;
+}
+
+/* 第二轮图谱页局部覆盖，保持站点其他页面的布局和背景不变。 */
+.graphPage { gap: 0; padding: 0 0 18px; }
+.graphWorkspace { gap: 12px; min-height: calc(100vh - 142px); }
+.graphCanvas { position: relative; min-height: calc(100vh - 142px); border-radius: 0 0 16px 16px; }
+.graphViewport { height: calc(100vh - 142px); min-height: 560px; background: transparent; }
+.canvasWash { background: rgb(255 255 255 / 85%); }
+.floatingControls { position: absolute; z-index: 8; right: 16px; bottom: 16px; display: inline-flex; align-items: center; gap: 4px; padding: 5px; color: #52525b; background: rgb(255 255 255 / 84%); border: 1px solid rgb(255 255 255 / 90%); border-radius: 10px; box-shadow: 0 5px 18px rgb(31 41 55 / 12%); backdrop-filter: blur(12px); }
+.floatingControls button { display: grid; width: 31px; height: 31px; place-items: center; padding: 0; color: #52525b; background: transparent; border: 0; border-radius: 7px; cursor: pointer; }
+.floatingControls button:hover { color: #1d4ed8; background: rgb(29 78 216 / 9%); }
+.floatingControls span { min-width: 35px; color: #71717a; text-align: center; font-family: var(--mono); font-size: 10px; }
+.nodeWrap { position: absolute; z-index: 2; display: block; pointer-events: none; transition: opacity 180ms ease; }
+.nodeWrap .node { position: absolute; top: 0; left: 0; display: grid; place-items: center; padding: 0; overflow: visible; border-radius: 50%; box-shadow: 0 3px 12px rgb(31 41 55 / 11%); pointer-events: auto; transform-origin: center; transition: transform 180ms ease, box-shadow 180ms ease, border-width 180ms ease; }
+.nodeWrap .node::after { position: absolute; inset: -5px; border: 1px solid rgb(255 255 255 / 90%); border-radius: inherit; content: ""; pointer-events: none; }
+.nodeWrap .roundNode { background: rgb(255 255 255 / 92%); }
+.nodeWrap .bridgeNode { border-radius: 5px; }
+.nodeWrap .isolatedNode { background: transparent; border-style: dashed; box-shadow: none; }
+.nodeWrap .hubNode { box-shadow: 0 5px 18px rgb(27 67 50 / 30%); }
+.nodeWrap .selectedNode { z-index: 4; border-width: 3px; box-shadow: 0 0 0 5px rgb(29 78 216 / 18%), 0 9px 22px rgb(29 78 216 / 24%); }
+.nodeWrap.dimmedNode { opacity: 0.17; }
+.nodeShapeMark { display: block; width: 28%; height: 28%; background: currentColor; border-radius: 50%; opacity: 0.24; }
+.hubNode .nodeShapeMark { background: rgb(255 255 255 / 75%); opacity: 0.85; }
+.isolatedNode .nodeShapeMark { display: none; }
+.nodeLabel { position: absolute; top: 50%; left: 50%; z-index: 5; width: 160px; overflow: hidden; color: #27272a; font-size: 12px; font-weight: 600; line-height: 1.3; pointer-events: none; text-overflow: ellipsis; text-shadow: -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 1px 1px 0 #fff, 0 0 5px #fff; transform: translate(var(--node-label-offset, 46px), -50%); white-space: nowrap; }
+.nodeTooltip { position: absolute; z-index: 9; top: calc(50% + 22px); left: 26px; display: grid; width: min(260px, 28vw); gap: 3px; padding: 8px 10px; color: #27272a; background: rgb(255 255 255 / 96%); border: 1px solid rgb(27 67 50 / 18%); border-radius: 8px; box-shadow: 0 10px 24px rgb(31 41 55 / 16%); pointer-events: none; font-size: 11px; line-height: 1.45; }
+.nodeTooltip strong { overflow: hidden; color: #1b4332; text-overflow: ellipsis; white-space: nowrap; }
+.nodeTooltip span { display: -webkit-box; overflow: hidden; color: #52525b; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.panelSearchArea { position: relative; margin-bottom: 16px; }
+.panelSearch { display: flex; height: 40px; align-items: center; gap: 8px; padding: 0 11px; color: #71717a; background: rgb(255 255 255 / 88%); border: 1px solid rgb(212 212 216 / 85%); border-radius: 9px; }
+.panelSearch input { width: 100%; min-width: 0; color: #27272a; background: transparent; border: 0; outline: 0; font-size: 14px; }
+.searchResults { position: absolute; z-index: 10; top: 45px; right: 0; left: 0; overflow: hidden; padding: 4px; background: rgb(255 255 255 / 98%); border: 1px solid rgb(228 228 231 / 90%); border-radius: 9px; box-shadow: 0 12px 30px rgb(31 41 55 / 14%); }
+.searchResults button { display: flex; width: 100%; min-height: 35px; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 8px; color: #3f3f46; background: transparent; border: 0; border-radius: 6px; cursor: pointer; font-size: 13px; text-align: left; }
+.searchResults button:hover { background: #eff6ff; }
+.searchResults button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.searchResults small { flex: 0 0 auto; color: #71717a; font-size: 11px; }
+.searchResults p { margin: 7px 8px; color: #a1a1aa; font-size: 12px; }
+.sidePanel { min-height: calc(100vh - 142px); }
+.overviewPanel, .detailPanel { padding: 20px; font-size: 15px; line-height: 1.7; }
+.panelHeading h2 { font-size: 21px; }
+.overviewStats strong { font-size: 24px; }
+.overviewStats span { font-size: 12px; }
+.panelSection h3 { font-size: 15px; }
+.panelSection h3 > span { font-size: 11px; }
+.categoryList button, .hubList button, .panelSection li > button, .panelSection li > a { min-height: 39px; font-size: 14px; }
+.categoryList strong, .hubList strong { font-size: 12px; }
+.panelSection li > button > span:first-child, .panelSection li > a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.summary { font-size: 15px; line-height: 1.8; }
+.detailStats { font-size: 13px; }
+.detailStats strong { font-size: 16px; }
+.detailPanel { display: flex; flex-direction: column; }
+.visitTopic { position: sticky; z-index: 4; bottom: -20px; min-height: 46px; margin: auto 0 -20px; padding: 0 15px; color: #fff; background: #2563a6; border-radius: 9px 9px 0 0; font-size: 14px; box-shadow: 0 -5px 14px rgb(31 41 55 / 8%); }
+.visitTopic:hover { background: #1d4f86; }
+.legend { font-size: 12px; line-height: 1.9; }
+.legendShape, .legendColor { color: #2563a6; font-size: 15px; }
+.legendDashed { color: #71717a; font-size: 17px; }
+.instructions { margin: 10px 0 0; color: #71717a; font-size: 11px; line-height: 1.7; }
+
+@media (max-width: 960px) {
+  .graphWorkspace { min-height: 0; }
+  .graphCanvas, .graphViewport { min-height: 520px; }
+  .graphViewport { height: min(62vh, 720px); }
+  .sidePanel { min-height: 0; }
+}
+
+@media (max-width: 640px) {
+  .graphPage { padding-top: 0; }
+  .graphCanvas, .graphViewport { min-height: 460px; }
+  .graphViewport { height: 58vh; }
+  .nodeLabel { width: 126px; font-size: 11px; }
+  .floatingControls { right: 9px; bottom: 9px; }
+  .overviewPanel, .detailPanel { padding: 16px; }
 }

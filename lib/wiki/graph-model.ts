@@ -16,16 +16,39 @@ export type WikiGraphNode = {
 };
 export type WikiGraphModel = {
   nodes: WikiGraphNode[];
-  edges: Array<{ key: string; from: WikiGraphNode; to: WikiGraphNode }>;
+  edges: Array<{ key: string; from: WikiGraphNode; to: WikiGraphNode; crossCategory: boolean }>;
   clusters: Array<{ category: GraphCategory; count: number; x: number; y: number; width: number; height: number }> ;
   stats: { nodes: number; connections: number; articles: number };
   width: number;
   height: number;
 };
 export type GraphSelectionAction = { type: "select"; slug: string } | { type: "clear" };
+export type WikiGraphTransform = { x: number; y: number; scale: number };
+export type WikiGraphViewState = { selectedSlug?: string; categoryFilter: string };
+export type WikiGraphViewAction = { type: "select"; slug: string } | { type: "escape" } | { type: "reset" };
 
 export function transitionGraphSelection(current: string | undefined, action: GraphSelectionAction) {
   return action.type === "clear" ? undefined : action.slug;
+}
+
+export function transitionWikiGraphView(state: WikiGraphViewState, action: WikiGraphViewAction): WikiGraphViewState {
+  if (action.type === "select") return { ...state, selectedSlug: action.slug };
+  if (action.type === "reset") return { selectedSlug: undefined, categoryFilter: "all" };
+  return { ...state, selectedSlug: undefined };
+}
+
+export function focusWikiGraphNode(model: WikiGraphModel, slug: string, transform: WikiGraphTransform): WikiGraphTransform {
+  const node = model.nodes.find((item) => item.slug === slug);
+  if (!node) return transform;
+  return {
+    x: (model.width / 2 - node.x) * transform.scale,
+    y: (model.height / 2 - node.y) * transform.scale,
+    scale: transform.scale,
+  };
+}
+
+export function isWikiGraphLabelVisible(input: { bridge: boolean; hub: boolean; focused: boolean; scale: number }) {
+  return input.bridge || input.hub || input.focused || input.scale >= 1.05;
 }
 
 export function filterWikiGraphNodes(nodes: WikiGraphNode[], query: string, categorySlug: string) {
@@ -133,7 +156,11 @@ export function buildWikiGraphModel(pages: PublishedWikiPage[]): WikiGraphModel 
       category,
       tags: [...new Set(sources.flatMap((source) => source.tags ?? []))],
       sources,
-      relatedPages: page.relatedPages.filter((related) => included.has(related.slug)),
+      relatedPages: [...(neighbors.get(page.slug) ?? [])]
+        .map((slug) => included.get(slug))
+        .filter((related): related is PublishedWikiPage => related !== undefined)
+        .map(({ slug, title }) => ({ slug, title }))
+        .sort((left, right) => left.title.localeCompare(right.title, "zh-CN") || left.slug.localeCompare(right.slug)),
       degree: neighbors.get(page.slug)?.size ?? 0,
       bridgeCategories: linkedCategorySlugs.length >= 2 ? linkedCategorySlugs.map((slug) => descriptors.get(slug)?.name ?? "未分类").sort() : [],
       x: positions.get(page.slug)?.x ?? 100,
@@ -145,7 +172,7 @@ export function buildWikiGraphModel(pages: PublishedWikiPage[]): WikiGraphModel 
     const [fromSlug, toSlug] = key.split(":");
     const from = bySlug.get(fromSlug);
     const to = bySlug.get(toSlug);
-    return from && to ? [{ key, from, to }] : [];
+    return from && to ? [{ key, from, to, crossCategory: from.category.slug !== to.category.slug }] : [];
   });
   const clusters = categoryOrder.map((slug) => {
     const categoryNodes = nodes.filter((node) => node.category.slug === slug);
