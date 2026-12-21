@@ -21,6 +21,10 @@ export type WikiPageSource = {
   articleVersionId: string;
   articleSlug: string;
   articleTitle: string;
+  summary?: string;
+  categorySlug?: string | null;
+  categoryName?: string | null;
+  tags?: string[];
 };
 
 export type PublishedWikiPage = {
@@ -133,13 +137,21 @@ async function publicPageBySlug(slug: string): Promise<PublishedWikiPage | undef
   const [sources, relations] = await Promise.all([
     database().query<WikiPageSource & QueryResultRow>(`
       SELECT article_version.id AS "articleVersionId", article.public_id AS "articleSlug",
-        article_version.title AS "articleTitle"
+        article_version.title AS "articleTitle", article_version.summary,
+        category.slug AS "categorySlug", category.name AS "categoryName",
+        COALESCE((
+          SELECT array_agg(tag.name ORDER BY tag.name)
+          FROM article_version_tags version_tag
+          JOIN tags tag ON tag.id = version_tag.tag_id AND tag.del_flag = false
+          WHERE version_tag.article_version_id = article_version.id AND version_tag.del_flag = false
+        ), ARRAY[]::text[]) AS tags
       FROM wiki_page_version_sources source
       JOIN article_versions article_version ON article_version.id = source.article_version_id
         AND article_version.status = 'published' AND article_version.del_flag = false
       JOIN articles article ON article.id = article_version.article_id
         AND article.current_published_version_id = article_version.id
         AND article.del_flag = false AND article.archived_at IS NULL AND article.deleted_at IS NULL
+      LEFT JOIN categories category ON category.id = article.category_id AND category.del_flag = false
       WHERE source.page_version_id = $1 AND source.del_flag = false
       ORDER BY article_version.title, article_version.id
     `, [page.versionId]),

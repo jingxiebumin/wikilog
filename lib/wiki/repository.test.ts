@@ -74,6 +74,8 @@ describe("Wiki repository", () => {
   }
 
   it("keeps draft Wiki versions out of public reads until an admin publishes them", async () => {
+    const tag = await database.query<{ id: string }>("INSERT INTO tags (slug, name) VALUES ('database-design', '数据库设计') RETURNING id");
+    await database.query("INSERT INTO article_version_tags (article_version_id, tag_id) VALUES ($1, $2)", [sourceArticleVersionId, tag.rows[0].id]);
     const draft = await saveWikiPageDraft({
       slug: "database-transactions",
       title: "数据库事务",
@@ -90,7 +92,7 @@ describe("Wiki repository", () => {
       slug: "database-transactions",
       title: "数据库事务",
       body: "事务保证一组变更的原子性。",
-      sources: [{ articleVersionId: sourceArticleVersionId, articleSlug: "7699320318288494630" }],
+      sources: [{ articleVersionId: sourceArticleVersionId, articleSlug: "7699320318288494630", summary: "摘要", categorySlug: "systems", categoryName: "Systems", tags: ["数据库设计"] }],
     });
   });
 

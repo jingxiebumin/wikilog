@@ -1,6 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 import { WikiGraph } from "@/components/wiki-graph";
 import { WikiTopicContent } from "@/components/wiki-topic-content";
 import type { PublishedWikiPage } from "@/lib/wiki/repository";
@@ -17,7 +19,7 @@ const page: PublishedWikiPage = {
 };
 
 describe("Wiki public rendering", () => {
-  it("renders each published page as an accessible topic link and draws reviewed relations", () => {
+  it("renders published topics as selectable nodes with direct graph relationships", () => {
     const markup = renderToStaticMarkup(createElement(WikiGraph, { pages: [
       page,
       {
@@ -33,10 +35,10 @@ describe("Wiki public rendering", () => {
     ] }));
 
     expect(markup).toContain('role="group"');
-    expect(markup).toContain('href="/wiki/database-transactions"');
-    expect(markup).toContain('href="/wiki/database-indexes"');
-    expect(markup).toContain('aria-label="查看 Wiki 主题：数据库事务"');
-    expect(markup).toContain("<line");
+    expect(markup).toContain('aria-label="选中主题：数据库事务"');
+    expect(markup).toContain("知识网络");
+    expect(markup).toContain("关联文章");
+    expect(markup).toContain("<path");
   });
 
   it("renders an explicit empty state when no topics are published", () => {

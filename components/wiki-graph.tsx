@@ -1,62 +1,172 @@
+"use client";
+
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Maximize2, Minus, Plus, RotateCcw, Search, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import type { PublishedWikiPage } from "@/lib/wiki/repository";
+import { buildWikiGraphModel, filterWikiGraphNodes, transitionGraphSelection } from "@/lib/wiki/graph-model";
 import styles from "@/app/wiki/wiki.module.css";
 
 type WikiGraphProps = { pages: PublishedWikiPage[] };
+type Transform = { x: number; y: number; scale: number };
+
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+function curvePath(from: { x: number; y: number }, to: { x: number; y: number }) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const direction = dx >= 0 ? 1 : -1;
+  const bend = Math.max(45, Math.abs(dx) * 0.28);
+  return `M ${from.x} ${from.y} C ${from.x + bend * direction} ${from.y + dy * 0.16}, ${to.x - bend * direction} ${to.y - dy * 0.16}, ${to.x} ${to.y}`;
+}
 
 export function WikiGraph({ pages }: WikiGraphProps) {
-  if (pages.length === 0) {
-    return <p className={styles.empty}>暂时没有已发布的 Wiki 主题。</p>;
-  }
+  const router = useRouter();
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ pointerId: number; startX: number; startY: number; origin: Transform } | undefined>(undefined);
+  const [selectedSlug, setSelectedSlug] = useState<string>();
+  const [hoveredSlug, setHoveredSlug] = useState<string>();
+  const [query, setQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [viewportSize, setViewportSize] = useState({ width: 1, height: 1 });
+  const [transform, setTransform] = useState<Transform>({ x: 0, y: 0, scale: 1 });
+  const graph = useMemo(() => buildWikiGraphModel(pages), [pages]);
+  const matchingNodes = useMemo(() => filterWikiGraphNodes(graph.nodes, query, categoryFilter), [graph.nodes, query, categoryFilter]);
+  const matchingSlugs = useMemo(() => new Set(matchingNodes.map(({ slug }) => slug)), [matchingNodes]);
+  const selected = graph.nodes.find(({ slug }) => slug === selectedSlug);
+  const activeSlug = selectedSlug ?? hoveredSlug;
+  const hubs = [...graph.nodes].sort((left, right) => right.degree - left.degree || left.title.localeCompare(right.title, "zh-CN")).slice(0, 5);
 
-  const columns = Math.min(3, pages.length);
-  const rows = Math.ceil(pages.length / columns);
-  const width = columns * 300 + 60;
-  const height = rows * 142 + 44;
-  const positions = new Map(pages.map((page, index) => [page.slug, {
-    left: 30 + (index % columns) * 300,
-    top: 22 + Math.floor(index / columns) * 142,
-  }]));
-  const edges = new Map<string, { from: { x: number; y: number }; to: { x: number; y: number } }>();
+  const limitTransform = (next: Transform): Transform => {
+    const maxX = Math.max(0, (graph.width * next.scale - viewportSize.width) / 2 + 12);
+    const maxY = Math.max(0, (graph.height * next.scale - viewportSize.height) / 2 + 12);
+    return { ...next, x: clamp(next.x, -maxX, maxX), y: clamp(next.y, -maxY, maxY) };
+  };
+  const fitCanvas = useCallback(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const width = viewport.clientWidth;
+    const height = viewport.clientHeight;
+    setViewportSize({ width, height });
+    setTransform({ x: 0, y: 0, scale: clamp(Math.min((width - 32) / graph.width, (height - 32) / graph.height), 0.15, 1) });
+  }, [graph.height, graph.width]);
+  const resetCanvas = () => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const scale = clamp(Math.min((viewport.clientWidth - 32) / graph.width, (viewport.clientHeight - 32) / graph.height), 0.15, 1);
+    setTransform({ x: 0, y: 0, scale });
+  };
+  const updateZoom = (delta: number) => setTransform((current) => limitTransform({ ...current, scale: clamp(current.scale + delta, 0.15, 1.5) }));
 
-  for (const page of pages) {
-    const from = positions.get(page.slug);
-    if (!from) continue;
-    for (const related of page.relatedPages) {
-      const to = positions.get(related.slug);
-      if (!to || related.slug === page.slug) continue;
-      const key = [page.slug, related.slug].sort().join(":");
-      edges.set(key, {
-        from: { x: from.left + 110, y: from.top + 36 },
-        to: { x: to.left + 110, y: to.top + 36 },
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const observer = new ResizeObserver(fitCanvas);
+    observer.observe(viewport);
+    fitCanvas();
+    return () => observer.disconnect();
+  }, [fitCanvas]);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const handleWheel = (event: globalThis.WheelEvent) => {
+      event.preventDefault();
+      setTransform((current) => {
+        const nextScale = clamp(current.scale - event.deltaY * 0.001, 0.15, 1.5);
+        const maxX = Math.max(0, (graph.width * nextScale - viewport.clientWidth) / 2 + 12);
+        const maxY = Math.max(0, (graph.height * nextScale - viewport.clientHeight) / 2 + 12);
+        return { scale: nextScale, x: clamp(current.x, -maxX, maxX), y: clamp(current.y, -maxY, maxY) };
       });
-    }
-  }
+    };
+    viewport.addEventListener("wheel", handleWheel, { passive: false });
+    return () => viewport.removeEventListener("wheel", handleWheel);
+  }, [graph.height, graph.width]);
+
+  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, origin: transform };
+  };
+  const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    setTransform(limitTransform({ ...drag.origin, x: drag.origin.x + event.clientX - drag.startX, y: drag.origin.y + event.clientY - drag.startY }));
+  };
+  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
+    if (dragRef.current?.pointerId !== event.pointerId) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    dragRef.current = undefined;
+  };
+  const clearSelection = () => setSelectedSlug((current) => transitionGraphSelection(current, { type: "clear" }));
+  const layerStyle: CSSProperties = {
+    width: graph.width, height: graph.height,
+    transform: `translate(calc(-50% + ${transform.x}px), calc(-50% + ${transform.y}px)) scale(${transform.scale})`,
+  };
+
+  if (pages.length === 0) return <p className={styles.empty}>暂时没有已发布的 Wiki 主题。</p>;
 
   return (
-    <div aria-label="已发布 Wiki 主题知识图谱" className={styles.graphScroll} role="group" tabIndex={0}>
-      <div className={styles.graph} style={{ height, width }}>
-        <svg aria-hidden="true" className={styles.edges} height={height} viewBox={`0 0 ${width} ${height}`} width={width}>
-          {Array.from(edges, ([key, edge]) => (
-            <line key={key} x1={edge.from.x} x2={edge.to.x} y1={edge.from.y} y2={edge.to.y} />
-          ))}
-        </svg>
-        {pages.map((page) => {
-          const position = positions.get(page.slug);
-          return position ? (
-            <Link
-              aria-label={`查看 Wiki 主题：${page.title}`}
-              className={styles.node}
-              href={`/wiki/${page.slug}`}
-              key={page.slug}
-              style={position}
-            >
-              <span className={styles.nodeMark} aria-hidden="true" />
-              <span>{page.title}</span>
-            </Link>
-          ) : null;
-        })}
+    <section aria-label="知识图谱浏览器" className={styles.graphPage} onKeyDown={(event) => { if (event.key === "Escape") clearSelection(); }}>
+      <div className={styles.toolbar}>
+        <h1>知识图谱</h1>
+        <label className={styles.searchBox}><Search aria-hidden="true" size={15} /><span className={styles.srOnly}>搜索主题</span><input onChange={(event) => setQuery(event.target.value)} placeholder="搜索主题、标签…" type="search" value={query} /></label>
+        <label className={styles.filterBox}><span>分类</span><select aria-label="按分类筛选" onChange={(event) => setCategoryFilter(event.target.value)} value={categoryFilter}><option value="all">全部分类</option>{graph.clusters.map(({ category }) => <option key={category.slug} value={category.slug}>{category.name}</option>)}</select></label>
+        <div className={styles.toolbarActions}>
+          <button aria-label="重置位置" onClick={resetCanvas} title="重置位置" type="button"><RotateCcw size={14} /></button>
+          <button aria-label="适应画布" onClick={fitCanvas} title="适应画布" type="button"><Maximize2 size={14} /></button>
+          <span className={styles.zoomControls}><button aria-label="缩小" onClick={() => updateZoom(-0.1)} title="缩小" type="button"><Minus size={14} /></button><span>{Math.round(transform.scale * 100)}%</span><button aria-label="放大" onClick={() => updateZoom(0.1)} title="放大" type="button"><Plus size={14} /></button></span>
+        </div>
       </div>
-    </div>
+
+      <div className={styles.graphWorkspace}>
+        <div className={styles.graphCanvas}>
+          <div aria-label="已发布 Wiki 主题知识图谱" className={styles.graphViewport} onClick={(event) => { const target = event.target; if (!(target instanceof Element) || !target.closest("button")) clearSelection(); }} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={endDrag} onPointerCancel={endDrag} ref={viewportRef} role="group" tabIndex={0}>
+            <div aria-hidden="true" className={styles.canvasWash} />
+            <div className={styles.graphLayer} style={layerStyle}>
+              {graph.clusters.map((cluster) => <div aria-hidden="true" className={[styles.cluster, categoryFilter !== "all" && categoryFilter !== cluster.category.slug ? styles.clusterMuted : ""].join(" ")} data-label={cluster.category.name} key={cluster.category.slug} style={{ left: cluster.x, top: cluster.y, width: cluster.width, height: cluster.height, borderColor: `${cluster.category.color}32`, background: cluster.category.pale }} />)}
+              <svg aria-hidden="true" className={styles.edges} height={graph.height} viewBox={`0 0 ${graph.width} ${graph.height}`} width={graph.width}>
+                {graph.edges.map((edge) => {
+                  const active = activeSlug ? edge.from.slug === activeSlug || edge.to.slug === activeSlug : false;
+                  const muted = Boolean(activeSlug) && !active;
+                  const filtered = !matchingSlugs.has(edge.from.slug) || !matchingSlugs.has(edge.to.slug);
+                  return <path className={active ? styles.edgeActive : muted || filtered ? styles.edgeMuted : styles.edge} d={curvePath(edge.from, edge.to)} key={edge.key} />;
+                })}
+              </svg>
+              {graph.nodes.map((node) => {
+                const adjacent = activeSlug ? graph.nodes.find(({ slug }) => slug === activeSlug)?.relatedPages.some(({ slug }) => slug === node.slug) || node.relatedPages.some(({ slug }) => slug === activeSlug) : false;
+                const focused = activeSlug === node.slug || adjacent;
+                const dimmed = (Boolean(activeSlug) && !focused) || !matchingSlugs.has(node.slug);
+                const hub = node.degree >= 3;
+                const nodeStyle: CSSProperties = { left: node.x, top: node.y, borderColor: node.category.color, transform: `translate(-50%, -50%) scale(${1 + Math.min(node.degree, 8) * 0.025})`, ...(hub ? { background: node.category.color, color: "white" } : {}) };
+                return <button aria-label={`选中主题：${node.title}`} aria-pressed={selectedSlug === node.slug} className={[styles.node, hub ? styles.hubNode : "", node.degree === 0 ? styles.isolatedNode : "", node.bridgeCategories.length ? styles.bridgeNode : "", selectedSlug === node.slug ? styles.selectedNode : "", dimmed ? styles.dimmedNode : ""].join(" ")} key={node.slug} onClick={() => setSelectedSlug((current) => transitionGraphSelection(current, { type: "select", slug: node.slug }))} onDoubleClick={() => router.push(`/wiki/${node.slug}`)} onFocus={() => setHoveredSlug(node.slug)} onMouseEnter={() => setHoveredSlug(node.slug)} onMouseLeave={() => setHoveredSlug(undefined)} onPointerDown={(event) => event.stopPropagation()} style={{ ...nodeStyle, transform: `translate(-50%, -50%) scale(${(selectedSlug === node.slug ? 1.08 : 1) + Math.min(node.degree, 8) * 0.025})` }} title={`${node.title} · ${node.summary}`} type="button">
+                  <span className={styles.nodeTitle}>{node.title}</span><span className={styles.degreeBadge}>{node.degree}</span>{node.degree === 0 ? <span className={styles.isolatedLabel}>未关联</span> : null}{node.bridgeCategories.length ? <span aria-label={`桥接：${node.bridgeCategories.join("、")}`} className={styles.bridgeMark}>桥</span> : null}
+                </button>;
+              })}
+            </div>
+          </div>
+        </div>
+
+        <aside aria-label={selected ? `${selected.title}主题详情` : "图谱概览"} className={styles.sidePanel}>
+          {selected ? <div className={styles.detailPanel}>
+            <div className={styles.panelHeading}><div><span className={styles.panelEyebrow}>主题详情</span><h2>{selected.title}</h2></div><button aria-label="关闭主题详情" className={styles.closeButton} onClick={clearSelection} title="关闭" type="button"><X size={16} /></button></div>
+            <div className={styles.detailMeta}><span className={styles.categoryChip} style={{ color: selected.category.color, background: selected.category.pale }}><i style={{ background: selected.category.color }} />{selected.category.name}</span>{selected.tags.map((tag) => <span className={styles.tagChip} key={tag}>{tag}</span>)}</div>
+            {selected.bridgeCategories.length ? <p className={styles.bridgeNote}>桥接分类：{selected.bridgeCategories.join("、")}</p> : null}
+            <p className={styles.summary}>{selected.summary}</p>
+            <div className={styles.detailStats}><span>相关主题<strong>{selected.degree}</strong></span><span>关联文章<strong>{selected.sources.length}</strong></span></div>
+            <Link className={styles.visitTopic} href={`/wiki/${selected.slug}`}>查看主题详情 <span aria-hidden="true">→</span></Link>
+            <section className={styles.panelSection}><h3>相关主题</h3>{selected.relatedPages.length ? <ul>{selected.relatedPages.map((related) => <li key={related.slug}><button onClick={() => setSelectedSlug((current) => transitionGraphSelection(current, { type: "select", slug: related.slug }))} type="button">{related.title}<span>→</span></button></li>)}</ul> : <p className={styles.noItems}>暂无相关主题</p>}</section>
+            <section className={styles.panelSection}><h3>关联文章</h3>{selected.sources.length ? <ul>{selected.sources.map((source) => <li key={source.articleVersionId}><Link href={`/articles/${source.articleSlug}`}>{source.articleTitle}<span>↗</span></Link></li>)}</ul> : <p className={styles.noItems}>暂无关联文章</p>}</section>
+          </div> : <div className={styles.overviewPanel}>
+            <div className={styles.panelHeading}><div><span className={styles.panelEyebrow}>图谱概览</span><h2>知识网络</h2></div></div>
+            <div className={styles.overviewStats}><div><strong>{graph.stats.nodes}</strong><span>节点</span></div><div><strong>{graph.stats.connections}</strong><span>连接</span></div><div><strong>{graph.stats.articles}</strong><span>关联文章</span></div></div>
+            <section className={styles.panelSection}><h3>分类分布 <span>点击高亮集群</span></h3><ul className={styles.categoryList}>{graph.clusters.map((cluster) => <li key={cluster.category.slug}><button aria-pressed={categoryFilter === cluster.category.slug} onClick={() => setCategoryFilter((current) => current === cluster.category.slug ? "all" : cluster.category.slug)} type="button"><span className={styles.categoryName}><i style={{ background: cluster.category.color }} />{cluster.category.name}</span><strong>{cluster.count}</strong></button></li>)}</ul></section>
+            <section className={styles.panelSection}><h3>枢纽节点 <span>Top 5</span></h3><ol className={styles.hubList}>{hubs.map((node) => <li key={node.slug}><button onClick={() => setSelectedSlug((current) => transitionGraphSelection(current, { type: "select", slug: node.slug }))} type="button"><span>{node.title}</span><strong>{node.degree}</strong></button></li>)}</ol></section>
+            <p className={styles.legend}>节点数字表示相关主题数。虚线节点为未关联主题，描边光晕表示桥接多个分类。</p>
+          </div>}
+        </aside>
+      </div>
+    </section>
   );
 }
