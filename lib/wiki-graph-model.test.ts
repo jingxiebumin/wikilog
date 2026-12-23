@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildWikiGraphModel, filterWikiGraphNodes, focusWikiGraphNode, isWikiGraphLabelVisible, transitionGraphSelection, transitionWikiGraphView } from "@/lib/wiki/graph-model";
+import { buildWikiGraphModel, filterWikiGraphNodes, focusWikiGraphNode, isWikiGraphLabelVisible } from "@/lib/wiki/graph-model";
 import type { PublishedWikiPage } from "@/lib/wiki/repository";
 
 function topic(slug: string, categorySlugs: string[], relatedSlugs: string[] = []): PublishedWikiPage {
@@ -68,12 +68,6 @@ describe("Wiki graph model", () => {
     expect(filterWikiGraphNodes(model.nodes, "", "backend").map(({ slug }) => slug)).toEqual(["api"]);
   });
 
-  it("selects a node, switches to a related node, and clears selection", () => {
-    expect(transitionGraphSelection(undefined, { type: "select", slug: "a" })).toBe("a");
-    expect(transitionGraphSelection("a", { type: "select", slug: "b" })).toBe("b");
-    expect(transitionGraphSelection("b", { type: "clear" })).toBeUndefined();
-  });
-
   it("uses one undirected relationship for lines, neighbor lists, counts, and bridge categories", () => {
     const model = buildWikiGraphModel([
       topic("agent", ["ai"], ["backend", "reading"]),
@@ -102,17 +96,14 @@ describe("Wiki graph model", () => {
     expect(focusWikiGraphNode(model, "browser", { x: 100, y: -100, scale: 0.5 })).toEqual({ x: -200, y: 100, scale: 0.5 });
   });
 
-  it("keeps labels on bridges and hubs visible and reveals ordinary labels when focused or zoomed in", () => {
+  it("keeps bridge, hub, and isolated labels visible and hides ordinary labels at low zoom", () => {
     expect(isWikiGraphLabelVisible({ bridge: true, hub: false, focused: false, scale: 0.3 })).toBe(true);
     expect(isWikiGraphLabelVisible({ bridge: false, hub: true, focused: false, scale: 0.3 })).toBe(true);
-    expect(isWikiGraphLabelVisible({ bridge: false, hub: false, focused: true, scale: 0.3 })).toBe(true);
+    expect(isWikiGraphLabelVisible({ bridge: false, hub: false, isolated: true, focused: false, scale: 0.6 })).toBe(true);
+    expect(isWikiGraphLabelVisible({ bridge: false, hub: false, focused: true, scale: 0.6 })).toBe(false);
+    expect(isWikiGraphLabelVisible({ bridge: false, hub: false, focused: true, scale: 0.8 })).toBe(true);
     expect(isWikiGraphLabelVisible({ bridge: false, hub: false, focused: false, scale: 1.05 })).toBe(true);
     expect(isWikiGraphLabelVisible({ bridge: false, hub: false, focused: false, scale: 0.8 })).toBe(false);
   });
 
-  it("clears selection with Escape and clears category highlighting when position is reset", () => {
-    const focused = { selectedSlug: "agent", categoryFilter: "backend" };
-    expect(transitionWikiGraphView(focused, { type: "escape" })).toEqual({ selectedSlug: undefined, categoryFilter: "backend" });
-    expect(transitionWikiGraphView(focused, { type: "reset" })).toEqual({ selectedSlug: undefined, categoryFilter: "all" });
-  });
 });

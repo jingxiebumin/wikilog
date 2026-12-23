@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WikiGraph } from "@/components/wiki-graph";
 import type { PublishedWikiPage } from "@/lib/wiki/repository";
@@ -44,6 +44,32 @@ describe("Wiki graph selection and search", () => {
 
     expect(screen.getByRole("complementary", { name: "Agent主题详情" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "选中主题：Agent" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("button", { name: "Agent 人工智能" })).toBeNull();
+  });
+
+  it("locates a search result on Enter even with a different category highlighted", () => {
+    render(createElement(WikiGraph, { pages }));
+    fireEvent.click(screen.getByRole("button", { name: "阅读 1" }));
+    const search = screen.getByRole("searchbox", { name: "搜索主题" });
+    fireEvent.change(search, { target: { value: "Agent" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+
+    expect(screen.getByRole("complementary", { name: "Agent主题详情" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "选中主题：Agent", pressed: true })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Agent 人工智能" })).toBeNull();
+  });
+
+  it.each(["Escape", "blank canvas"])("clears a pending search when returning to the overview via %s", (method) => {
+    render(createElement(WikiGraph, { pages, initialSelectedSlug: "agent" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "搜索主题" }), { target: { value: "技术阅读" } });
+    expect(screen.getByRole("button", { name: "技术阅读 阅读" })).toBeTruthy();
+
+    if (method === "Escape") fireEvent.keyDown(document.body, { key: "Escape" });
+    else fireEvent.click(screen.getByRole("group", { name: "已发布 Wiki 主题知识图谱" }));
+
+    expect(screen.getByRole("complementary", { name: "图谱概览" })).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "搜索主题" }).value).toBe("");
+    expect(screen.queryByRole("button", { name: "技术阅读 阅读" })).toBeNull();
   });
 
   it("clears topic selection and category highlighting when position is reset", () => {
@@ -56,6 +82,22 @@ describe("Wiki graph selection and search", () => {
     expect(screen.getByRole("button", { name: /人工智能/ }).getAttribute("aria-pressed")).toBe("false");
   });
 
+  it("lists only connected topics in the hubs section when fewer than five qualify", () => {
+    const isolated = { ...pages[1], slug: "isolated", title: "独立主题" };
+    render(createElement(WikiGraph, { pages: [...pages, isolated] }));
+
+    const section = screen.getByRole("heading", { name: "枢纽节点 Top 2" }).closest("section")!;
+    expect(within(section).getAllByRole("button").map((button) => button.textContent)).toEqual(["技术阅读1", "Agent1"]);
+  });
+
+  it("switches the topic panel when a related topic is selected", () => {
+    render(createElement(WikiGraph, { pages, initialSelectedSlug: "agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "技术阅读" }));
+
+    expect(screen.getByRole("complementary", { name: "技术阅读主题详情" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "选中主题：技术阅读", pressed: true })).toBeTruthy();
+  });
+
   it("shows the selected-topic panel for a preview of the selection state", () => {
     render(createElement(WikiGraph, { pages, initialSelectedSlug: "agent" }));
 
@@ -63,10 +105,4 @@ describe("Wiki graph selection and search", () => {
     expect(screen.getByRole("button", { name: "选中主题：Agent" }).getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("shows a readable topic tooltip while its node is hovered", () => {
-    render(createElement(WikiGraph, { pages }));
-    fireEvent.mouseEnter(screen.getByRole("button", { name: "选中主题：Agent" }));
-
-    expect(screen.getByRole("tooltip").textContent).toContain("协调模型与工具的任务执行。");
-  });
 });
