@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildWikiGraphModel, filterWikiGraphNodes, focusWikiGraphNode, isWikiGraphLabelVisible } from "@/lib/wiki/graph-model";
+import { buildWikiGraphModel, filterWikiGraphNodes, fitWikiGraphModel, focusWikiGraphNode, isWikiGraphLabelVisible, wikiGraphNodeDiameter } from "@/lib/wiki/graph-model";
 import type { PublishedWikiPage } from "@/lib/wiki/repository";
 
 function topic(slug: string, categorySlugs: string[], relatedSlugs: string[] = []): PublishedWikiPage {
@@ -60,6 +60,34 @@ describe("Wiki graph model", () => {
     expect(model.nodes).toHaveLength(25);
   });
 
+  it("spreads a 32-topic graph into four semantic quadrants with a two-dimensional cluster grid", () => {
+    const categoryNames = ["人工智能", "前端", "后端", "阅读"];
+    const pages = Array.from({ length: 32 }, (_, index) => {
+      const category = categoryNames[index < 11 ? 0 : index < 17 ? 1 : index < 27 ? 2 : 3];
+      const slug = "topic-" + index;
+      const related = index % 4 === 0 ? ["topic-" + ((index + 1) % 32), "topic-" + ((index + 8) % 32)] : ["topic-" + ((index + 1) % 32)];
+      return topic(slug, [category], related);
+    });
+    const fitted = fitWikiGraphModel(buildWikiGraphModel(pages), 1000, 700);
+    const centers = new Map(fitted.clusters.map((cluster) => [cluster.category.name, { x: cluster.x + cluster.width / 2, y: cluster.y + cluster.height / 2 }]));
+    expect(centers.get("人工智能")!.x).toBeLessThan(500);
+    expect(centers.get("人工智能")!.y).toBeLessThan(350);
+    expect(centers.get("前端")!.x).toBeGreaterThan(500);
+    expect(centers.get("前端")!.y).toBeLessThan(350);
+    expect(centers.get("后端")!.x).toBeLessThan(500);
+    expect(centers.get("后端")!.y).toBeGreaterThan(350);
+    expect(centers.get("阅读")!.x).toBeGreaterThan(500);
+    expect(centers.get("阅读")!.y).toBeGreaterThan(350);
+    const aiNodes = fitted.nodes.filter((node) => node.category.name === "人工智能");
+    expect(new Set(aiNodes.map((node) => Math.round(node.y))).size).toBeGreaterThan(2);
+    expect(wikiGraphNodeDiameter(0, false, "low")).toBe(20);
+    expect(wikiGraphNodeDiameter(3, false, "medium")).toBe(24);
+    expect(wikiGraphNodeDiameter(5, false, "high")).toBe(30);
+    const tiers = new Map(fitted.nodes.map((node) => [node.slug, node.tier]));
+    expect([...tiers.values()].filter((tier) => tier === "high")).toHaveLength(5);
+    expect([...tiers.values()].filter((tier) => tier === "medium")).toHaveLength(11);
+  });
+
   it("filters topics by title, tags, and category while preserving category-only filtering", () => {
     const browser = topic("browser", ["frontend"]);
     const model = buildWikiGraphModel([{ ...browser, title: "浏览器渲染", sources: [{ ...browser.sources[0], tags: ["性能"] }] }, topic("api", ["backend"])]);
@@ -96,14 +124,11 @@ describe("Wiki graph model", () => {
     expect(focusWikiGraphNode(model, "browser", { x: 100, y: -100, scale: 0.5 })).toEqual({ x: -200, y: 100, scale: 0.5 });
   });
 
-  it("keeps bridge, hub, and isolated labels visible and hides ordinary labels at low zoom", () => {
-    expect(isWikiGraphLabelVisible({ bridge: true, hub: false, focused: false, scale: 0.3 })).toBe(true);
-    expect(isWikiGraphLabelVisible({ bridge: false, hub: true, focused: false, scale: 0.3 })).toBe(true);
-    expect(isWikiGraphLabelVisible({ bridge: false, hub: false, isolated: true, focused: false, scale: 0.6 })).toBe(true);
-    expect(isWikiGraphLabelVisible({ bridge: false, hub: false, focused: true, scale: 0.6 })).toBe(false);
-    expect(isWikiGraphLabelVisible({ bridge: false, hub: false, focused: true, scale: 0.8 })).toBe(true);
-    expect(isWikiGraphLabelVisible({ bridge: false, hub: false, focused: false, scale: 1.05 })).toBe(true);
-    expect(isWikiGraphLabelVisible({ bridge: false, hub: false, focused: false, scale: 0.8 })).toBe(false);
+  it("shows only high-tier labels by default and reveals focused neighbors", () => {
+    expect(isWikiGraphLabelVisible({ tier: "high", focused: false })).toBe(true);
+    expect(isWikiGraphLabelVisible({ tier: "medium", focused: false })).toBe(false);
+    expect(isWikiGraphLabelVisible({ tier: "low", focused: false })).toBe(false);
+    expect(isWikiGraphLabelVisible({ tier: "low", focused: true })).toBe(true);
   });
 
 });

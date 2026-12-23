@@ -98,7 +98,7 @@
   z-index: 0;
   padding: 7px 11px;
   border: 1px solid;
-  border-radius: 24px;
+  border-radius: 42% 58% 53% 47% / 46% 40% 60% 54%;
   pointer-events: none;
   transition: opacity 180ms ease, box-shadow 180ms ease;
 }
@@ -130,7 +130,7 @@
   transition: opacity 180ms ease, stroke-opacity 180ms ease, stroke-width 180ms ease;
 }
 
-.edgeCrossCategory { stroke-width: 1.8; stroke-opacity: 0.75; }
+.edgeCrossCategory { stroke-width: 1.4; stroke-opacity: 0.28; }
 .edgeActive { stroke-width: 2; stroke-opacity: 1; }
 .edgeActive:not(.edgeCrossCategory) { stroke: #475569; }
 .edgeMuted { stroke-opacity: 0.2; }
@@ -193,7 +193,12 @@
   text-align: center;
   transform: translate(-50%, 0) scale(var(--graph-detail-scale));
   transform-origin: top center;
-  white-space: normal;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  word-break: keep-all;
+  overflow-wrap: normal;
   pointer-events: auto;
   cursor: pointer;
 }

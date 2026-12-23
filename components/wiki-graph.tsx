@@ -200,10 +200,10 @@ export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
                   (categoryFilter !== "all" && categoryFilter !== node.category.slug);
                 const isolated = node.degree === 0;
                 const bridge = node.bridgeCategories.length > 0;
-                const hub = node.degree >= 3;
+                const hub = node.tier === "high";
                 const isSelected = selectedSlug === node.slug;
-                const showLabel = isWikiGraphLabelVisible({ bridge, hub, isolated, focused, scale: transform.scale });
-                const diameter = wikiGraphNodeDiameter(node.degree, bridge);
+                const showLabel = isWikiGraphLabelVisible({ tier: node.tier, bridge, hub, focused });
+                const diameter = wikiGraphNodeDiameter(node.degree, bridge, node.tier);
                 const nodeStyle: GraphStyle = {
                   "--node-size": `${bridge ? diameter / Math.SQRT2 : diameter}px`,
                   "--node-color": node.category.color,
@@ -220,7 +220,7 @@ export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
                     onBlur={() => setHoveredSlug((current) => current === node.slug ? undefined : current)}
                     onMouseEnter={() => setHoveredSlug(node.slug)} onMouseLeave={() => setHoveredSlug(undefined)}
                     onPointerDown={(event) => event.stopPropagation()} style={nodeStyle} type="button" />
-                  {showLabel ? <span aria-hidden="true" className={styles.nodeLabel} onClick={(event) => { event.stopPropagation(); selectNode(node.slug, false); }} onDoubleClick={(event) => { event.stopPropagation(); openTopic(node.slug); }} onMouseEnter={() => setHoveredSlug(node.slug)} onMouseLeave={() => setHoveredSlug(undefined)} onPointerDown={(event) => event.stopPropagation()} style={{ ...labelStyle, width: node.labelWidth ?? 180 }}>{node.title}</span> : null}
+                  {showLabel ? <span aria-hidden="true" className={styles.nodeLabel} onClick={(event) => { event.stopPropagation(); selectNode(node.slug, false); }} onDoubleClick={(event) => { event.stopPropagation(); openTopic(node.slug); }} onMouseEnter={() => setHoveredSlug(node.slug)} onMouseLeave={() => setHoveredSlug(undefined)} onPointerDown={(event) => event.stopPropagation()} style={{ ...labelStyle, width: node.labelWidth ?? 180 }}>{(node.labelText ?? node.title).split("\n").map((line, index) => <span key={line + index}>{index ? <br /> : null}{line}</span>)}</span> : null}
                 </span>;
               })}
             </div>
@@ -242,7 +242,7 @@ export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
                 <div className={styles.detailMeta}>
                   <span className={styles.categoryChip} style={{ color: selected.category.color, background: selected.category.pale }}><i style={{ background: selected.category.color }} />{selected.category.name}</span>
                   {selected.degree === 0 ? <span className={styles.tagChip}>未关联</span> : null}
-                  {selected.tags.map((tag) => <span className={styles.tagChip} key={tag}>{tag}</span>)}
+                  {selected.tags.filter((tag) => tag !== selected.category.name).map((tag) => <span className={styles.tagChip} key={tag}>{tag}</span>)}
                 </div>
                 {selected.bridgeCategories.length ? <p className={styles.bridgeNote}>桥接分类：{selected.bridgeCategories.join("、")}</p> : null}
                 <p className={styles.summary}>{selected.summary}</p>

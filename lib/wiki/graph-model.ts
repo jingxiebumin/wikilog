@@ -1,6 +1,7 @@
 import type { PublishedWikiPage } from "./repository";
 
 export type GraphCategory = { slug: string; name: string; color: string; pale: string; cluster: string };
+export type GraphNodeTier = "high" | "medium" | "low";
 export type WikiGraphNode = {
   slug: string;
   title: string;
@@ -11,7 +12,9 @@ export type WikiGraphNode = {
   relatedPages: PublishedWikiPage["relatedPages"];
   degree: number;
   bridgeCategories: string[];
+  tier: GraphNodeTier;
   labelWidth?: number;
+  labelText?: string;
   x: number;
   y: number;
 };
@@ -35,18 +38,37 @@ export function focusWikiGraphNode(model: WikiGraphModel, slug: string, transfor
   };
 }
 
-export function isWikiGraphLabelVisible(input: { bridge: boolean; hub: boolean; isolated?: boolean; focused: boolean; scale: number }) {
-  const zoomPercent = Math.round(input.scale * 100);
-  return Boolean(input.bridge || input.hub || input.isolated || zoomPercent >= 100 || (input.focused && zoomPercent > 60));
+export function isWikiGraphLabelVisible(input: { tier?: GraphNodeTier; bridge?: boolean; hub?: boolean; focused: boolean }) {
+  return input.tier === "high" || Boolean(input.hub) || input.focused;
 }
 
-export function wikiGraphNodeDiameter(degree: number, bridge: boolean) {
-  const step = Math.max(0, Math.min(4, degree - (bridge ? 2 : 1)));
-  return (bridge ? 20 : 12) + step * 2;
+export function wikiGraphNodeDiameter(degree: number, bridge: boolean, tier?: GraphNodeTier) {
+  void degree;
+  void bridge;
+  if (tier === "high") return 30;
+  if (tier === "medium") return 24;
+  return 20;
 }
 
 function estimatedLabelWidth(title: string) {
   return [...title].reduce((width, character) => width + (/^[\x00-\xff]$/.test(character) ? 7 : 13), 0);
+}
+
+function splitLabel(title: string, maxWidth: number) {
+  if (estimatedLabelWidth(title) <= maxWidth) return title;
+  const midpoint = Math.ceil(title.length / 2);
+  const punctuation = [...title].slice(2, title.length - 2).reduce<{ index: number; distance: number }>((best, character, index) => {
+    if (!/[，。、“”《》：；｜/]/.test(character)) return best;
+    const position = index + 2;
+    const distance = Math.abs(position - midpoint);
+    return distance < best.distance ? { index: position, distance } : best;
+  }, { index: midpoint, distance: Number.POSITIVE_INFINITY });
+  const index = punctuation.distance < Number.POSITIVE_INFINITY ? punctuation.index + 1 : midpoint;
+  return title.slice(0, index) + "\n" + title.slice(index);
+}
+
+function clamp(value: number, minimum: number, maximum: number) {
+  return Math.min(maximum, Math.max(minimum, value));
 }
 
 export function fitWikiGraphModel(model: WikiGraphModel, viewportWidth: number, viewportHeight: number): WikiGraphModel {
@@ -54,67 +76,66 @@ export function fitWikiGraphModel(model: WikiGraphModel, viewportWidth: number, 
 
   const targetWidth = Math.min(viewportWidth - 16, viewportWidth * 0.8);
   const targetHeight = Math.min(viewportHeight - 16, viewportHeight * 0.7);
-  const categories = model.clusters.map((cluster) => ({
-    cluster,
-    nodes: model.nodes.filter((node) => node.category.slug === cluster.category.slug),
-  }));
-  const maxCategoryNodeCount = Math.max(...categories.map(({ nodes }) => nodes.length));
-  const categoryColumns = viewportWidth < 700
-    ? Math.min(2, categories.length)
-    : maxCategoryNodeCount <= 2 ? Math.ceil(Math.sqrt(categories.length)) : categories.length;
-  const availableWidth = viewportWidth >= 700 ? targetWidth : viewportWidth - 48;
-  const labelMaxWidth = Math.max(80, Math.min(145, (availableWidth - categoryColumns * 56) / Math.max(1, categoryColumns)));
-  const preparedCategories = categories.map(({ cluster, nodes }) => {
-    const preparedNodes = nodes.map((node) => {
-      const radius = wikiGraphNodeDiameter(node.degree, node.bridgeCategories.length > 0) / 2;
+  const rankedNodes = [...model.nodes].sort((left, right) => right.degree - left.degree || left.slug.localeCompare(right.slug));
+  const highCount = Math.max(1, Math.ceil(rankedNodes.length * 0.15));
+  const mediumCount = Math.max(0, Math.round(rankedNodes.length * 0.35));
+  const tierBySlug = new Map(rankedNodes.map((node, index) => [node.slug, index < highCount ? "high" as const : index < highCount + mediumCount ? "medium" as const : "low" as const]));
+  const tierFor = (node: WikiGraphNode): GraphNodeTier => tierBySlug.get(node.slug) ?? "low";
+  const maxCount = Math.max(...model.clusters.map((cluster) => cluster.count), 1);
+  const slot = (category: GraphCategory) => {
+    const value = category.slug + " " + category.name;
+    if (/人工智能|artificial.?intelligence|(^|[^a-z])ai([^a-z]|$)/i.test(value)) return 0;
+    if (/前端|frontend/i.test(value)) return 1;
+    if (/后端|backend/i.test(value)) return 2;
+    if (/阅读|reading/i.test(value)) return 3;
+    return Math.max(0, Math.min(3, model.clusters.findIndex(({ category: item }) => item.slug === category.slug)));
+  };
+  const verticalQuadrantGap = viewportWidth < 700 ? 0.34 : 0.25;
+  const centers = [
+    { x: viewportWidth / 2 - targetWidth * 0.25, y: viewportHeight / 2 - targetHeight * verticalQuadrantGap },
+    { x: viewportWidth / 2 + targetWidth * 0.25, y: viewportHeight / 2 - targetHeight * verticalQuadrantGap },
+    { x: viewportWidth / 2 - targetWidth * 0.25, y: viewportHeight / 2 + targetHeight * verticalQuadrantGap },
+    { x: viewportWidth / 2 + targetWidth * 0.25, y: viewportHeight / 2 + targetHeight * verticalQuadrantGap },
+  ];
+  const labelMaxWidth = viewportWidth < 700 ? 112 : 132;
+  const prepared = model.clusters.map((cluster) => {
+    const nodes = model.nodes.filter((node) => node.category.slug === cluster.category.slug)
+      .sort((left, right) => right.degree - left.degree || left.title.localeCompare(right.title, "zh-CN"));
+    const columns = viewportWidth < 700 ? 3 : nodes.length >= 7 ? 3 : 2;
+    const rows = Math.max(1, Math.ceil(nodes.length / columns));
+    const width = viewportWidth < 700
+      ? Math.max(120, Math.min(targetWidth * 0.46, 150))
+      : Math.max(300, Math.min(targetWidth * 0.46, 360 * Math.sqrt(cluster.count / maxCount)));
+    const height = viewportWidth < 700
+      ? Math.max(150, Math.min(targetHeight * 0.62, rows * 54 + 44))
+      : Math.max(170, Math.min(targetHeight * 0.68, rows * 64 + 52));
+    const center = centers[slot(cluster.category)];
+    const bounds = { x: center.x - width / 2, y: center.y - height / 2, width, height };
+    const cellWidth = (width - 32) / columns;
+    const cellHeight = (height - 42) / rows;
+    const placed = nodes.map((node, index) => {
+      const row = Math.floor(index / columns);
+      const column = index % columns;
+      const bridge = node.bridgeCategories.length > 0;
+      const tier = tierFor(node);
+      const radius = wikiGraphNodeDiameter(node.degree, bridge, tier) / 2;
       const measuredWidth = estimatedLabelWidth(node.title);
-      const labelWidth = Math.min(labelMaxWidth, Math.max(24, measuredWidth));
-      const labelHeight = Math.max(18, Math.ceil(measuredWidth / labelMaxWidth) * 18);
-      return { node, radius, labelWidth, labelHeight };
+      const labelWidth = Math.min(labelMaxWidth, (width - 48) / columns - 8, Math.max(72, measuredWidth));
+      let x = bounds.x + 16 + cellWidth * (column + 0.5);
+      const y = bounds.y + 30 + cellHeight * (row + 0.42);
+      if (bridge) {
+        const target = node.bridgeCategories.map((name) => model.clusters.find((item) => item.category.name === name))
+          .filter((item): item is typeof model.clusters[number] => Boolean(item))
+          .map((item) => centers[slot(item.category)]);
+        if (target.length) x += Math.sign(target[0].x - center.x) * Math.min(cellWidth * 0.16, 18);
+      }
+      return { ...node, tier, x: clamp(x, bounds.x + 16 + labelWidth / 2, bounds.x + width - 16 - labelWidth / 2), y: clamp(y, bounds.y + 28 + radius, bounds.y + height - 22 - radius), labelWidth, labelText: splitLabel(node.title, labelWidth) };
     });
-    const minimumHeight = preparedNodes.reduce((height, { radius, labelHeight }, index) => height + radius * 2 + 10 + labelHeight + (index ? 12 : 0), 0);
-    return { cluster, nodes: preparedNodes, width: Math.max(...preparedNodes.map(({ labelWidth }) => labelWidth)) + 56, minimumHeight };
+    return { cluster, bounds, nodes: placed };
   });
-  const categoryRows = Array.from({ length: Math.ceil(preparedCategories.length / categoryColumns) }, (_, index) =>
-    preparedCategories.slice(index * categoryColumns, (index + 1) * categoryColumns));
-  const rowHeights = categoryRows.map((row) => Math.max(...row.map(({ minimumHeight }) => minimumHeight + 56)));
-  const totalHeight = rowHeights.reduce((sum, height) => sum + height, 0) + Math.max(0, categoryRows.length - 1) * 28;
-  const rowGap = viewportWidth >= 700 && categoryRows.length > 1
-    ? Math.max(28, 28 + (targetHeight - totalHeight) / (categoryRows.length - 1))
-    : 28;
-  let rowY = categoryRows.length > 1 && viewportWidth >= 700
-    ? (viewportHeight - targetHeight) / 2 + 28
-    : Math.max(12, (viewportHeight - totalHeight) / 2);
-  const fittedNodes = categoryRows.flatMap((row, rowIndex) => {
-    const rowWidth = row.reduce((sum, category) => sum + category.width, 0);
-    const clusterGap = row.length > 1 ? Math.max(0, (availableWidth - rowWidth) / (row.length - 1)) : 0;
-    let clusterX = (viewportWidth - rowWidth - clusterGap * (row.length - 1)) / 2;
-    const rowTop = rowY;
-    rowY += rowHeights[rowIndex] + rowGap;
-    return row.flatMap(({ nodes, width, minimumHeight }) => {
-      const centerX = clusterX + width / 2;
-      const extraGap = viewportWidth >= 700 ? Math.max(0, (targetHeight - 56 - minimumHeight) / Math.max(1, nodes.length - 1)) : 0;
-      const distributedGap = nodes.length > 1 ? 12 + extraGap : 0;
-      let nodeY = rowTop + 28 + Math.max(0, (rowHeights[rowIndex] - 56 - minimumHeight) / 2);
-      const placed = nodes.map(({ node, radius, labelWidth, labelHeight }) => {
-      nodeY += radius;
-      const fitted = { ...node, x: centerX, y: nodeY, labelWidth };
-      nodeY += radius + 10 + labelHeight + distributedGap;
-      return fitted;
-      });
-      clusterX += width + clusterGap;
-      return placed;
-    });
-  });
+  const fittedNodes = prepared.flatMap(({ nodes }) => nodes);
   const fittedBySlug = new Map(fittedNodes.map((node) => [node.slug, node]));
-  const clusters = model.clusters.map((cluster) => {
-    const nodes = fittedNodes.filter((node) => node.category.slug === cluster.category.slug);
-    const minLeft = Math.min(...nodes.map((node) => node.x - node.labelWidth! / 2));
-    const maxRight = Math.max(...nodes.map((node) => node.x + node.labelWidth! / 2));
-    const minTop = Math.min(...nodes.map((node) => node.y - wikiGraphNodeDiameter(node.degree, node.bridgeCategories.length > 0) / 2));
-    const maxBottom = Math.max(...nodes.map((node) => node.y + wikiGraphNodeDiameter(node.degree, node.bridgeCategories.length > 0) / 2 + 10 + Math.max(18, Math.ceil(estimatedLabelWidth(node.title) / labelMaxWidth) * 18)));
-    return { ...cluster, x: minLeft - 28, y: minTop - 28, width: maxRight - minLeft + 56, height: maxBottom - minTop + 56 };
-  });
+  const clusters = prepared.map(({ cluster, bounds }) => ({ ...cluster, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }));
 
   return {
     ...model,
@@ -275,6 +296,7 @@ export function buildWikiGraphModel(pages: PublishedWikiPage[]): WikiGraphModel 
         .map(({ slug, title }) => ({ slug, title }))
         .sort((left, right) => left.title.localeCompare(right.title, "zh-CN") || left.slug.localeCompare(right.slug)),
       degree: neighbors.get(page.slug)?.size ?? 0,
+      tier: "low",
       bridgeCategories: linkedCategorySlugs.length >= 2 ? linkedCategorySlugs.map((slug) => descriptors.get(slug)?.name ?? "未分类").sort() : [],
       ...positions.get(page.slug)!,
     };
