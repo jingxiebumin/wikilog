@@ -10,8 +10,8 @@ services:
       ARTICLE_STORAGE_VERIFIED: "true"
       AVATAR_STORAGE_DIR: /var/lib/wikilog/private-avatars
       AVATAR_STORAGE_VERIFIED: "true"
-      ADMIN_QA_ENABLED: "false"
-      DEEPSEEK_DATA_POLICY_VERIFIED: "false"
+      ADMIN_QA_ENABLED: "${ADMIN_QA_ENABLED:-false}"
+      QA_DATA_POLICY_VERIFIED: "${QA_DATA_POLICY_VERIFIED:-false}"
       WIKI_AI_GENERATION_ENABLED: "false"
     ports:
       - "127.0.0.1:3000:3000"

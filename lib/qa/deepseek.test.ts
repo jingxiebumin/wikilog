@@ -13,6 +13,9 @@ function response(content: string, finishReason = "stop", reasoning = "") {
 }
 
 beforeEach(() => {
+  vi.stubEnv("QA_API_BASE", undefined);
+  vi.stubEnv("QA_API_KEY", undefined);
+  vi.stubEnv("QA_TEXT_MODELS", undefined);
   vi.stubEnv("DEEPSEEK_API_KEY", "server-secret");
   vi.stubEnv("DEEPSEEK_TEXT_MODELS", "deepseek-chat");
 });
@@ -25,6 +28,41 @@ async function collect(input: Parameters<typeof deepSeekProvider.stream>[0]) {
 }
 
 describe("DeepSeek provider SSE protocol", () => {
+  it.each([
+    ["https://api.deepseek.com", "https://api.deepseek.com/chat/completions", true],
+    ["https://api.deepseek.com/", "https://api.deepseek.com/chat/completions", true],
+    ["https://api.dl.new/v1", "https://api.dl.new/v1/chat/completions", false],
+    ["https://api.dl.new/v1/", "https://api.dl.new/v1/chat/completions", false],
+  ])("sends the configured provider request for %s", async (base, endpoint, official) => {
+    const modelId = official ? "deepseek-chat" : "deepseek/deepseek-v4.1-flash-1214";
+    vi.stubEnv("QA_API_BASE", base);
+    vi.stubEnv("QA_API_KEY", "qa-secret");
+    vi.stubEnv("QA_TEXT_MODELS", modelId);
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(response(JSON.stringify(answer)));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await collect({ ...input, modelId, thinkingMode: "enabled" });
+
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(endpoint, expect.objectContaining({
+      method: "POST",
+      headers: { authorization: "Bearer qa-secret", "content-type": "application/json" },
+    }));
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body).toMatchObject({
+      model: modelId,
+      stream: true,
+      stream_options: { include_usage: true },
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: expect.stringContaining("输出 JSON 对象") },
+        { role: "user", content: expect.stringContaining("事务具备原子性。") },
+      ],
+    });
+    if (official) expect(body.thinking).toEqual({ type: "enabled" });
+    else expect(body).not.toHaveProperty("thinking");
+    expect(result).toContainEqual({ usage: { prompt_tokens: 31, completion_tokens: 9 }, done: false });
+  });
+
   it.each([undefined, "disabled", "enabled"] as const)("explicitly sets thinking=%s and streams content, usage and safe reasoning metadata", async (thinkingMode) => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(response(JSON.stringify(answer), "stop", "private reasoning"));
     vi.stubGlobal("fetch", fetchMock);

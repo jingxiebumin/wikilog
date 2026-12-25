@@ -26,16 +26,18 @@ export const deepSeekProvider: QaProvider = {
   async *stream(input): AsyncGenerator<DeepSeekSseChunk> {
     const config = readQaConfig();
     const diagnosticsEnabled = await resolveQaDiagnosticsEnabled(input.diagnosticsEnabled);
-    if (!config.apiKey || !config.modelIds.includes(input.modelId)) {
+    if (!config.apiKey || !config.modelIds.includes(input.modelId) || !URL.canParse(config.apiBase)) {
       logProviderFailure({ kind: "configuration", hasApiKey: Boolean(config.apiKey), modelAllowed: config.modelIds.includes(input.modelId) }, diagnosticsEnabled);
       throw new DeepSeekProviderError("configuration", "问答服务配置无效。");
     }
+    const endpoint = new URL(config.apiBase);
+    endpoint.pathname = endpoint.pathname.replace(/\/+$/, "") + "/chat/completions";
     const body = {
       model: input.modelId,
       stream: true,
       stream_options: { include_usage: true },
       response_format: { type: "json_object" },
-      thinking: { type: input.thinkingMode ?? "disabled" },
+      ...(endpoint.hostname === "api.deepseek.com" ? { thinking: { type: input.thinkingMode ?? "disabled" } } : {}),
       messages: [
         {
           role: "system",
@@ -64,7 +66,7 @@ export const deepSeekProvider: QaProvider = {
     const requestSignal = AbortSignal.any([lifetime.signal, timeoutSignal, ...(input.signal ? [input.signal] : [])]);
     let response: Response;
     try {
-      response = await fetch("https://api.deepseek.com/chat/completions", {
+      response = await fetch(endpoint.href, {
         method: "POST",
         headers: { authorization: `Bearer ${config.apiKey}`, "content-type": "application/json" },
         body: JSON.stringify(body),
