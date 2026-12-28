@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildWikiGraphModel, filterWikiGraphNodes, fitWikiGraphModel, focusWikiGraphNode, isWikiGraphLabelVisible, wikiGraphNodeDiameter } from "@/lib/wiki/graph-model";
+import { buildWikiGraphModel, filterWikiGraphNodes, focusWikiGraphNode, wikiGraphDefaultLabelSlugs, wikiGraphNodeDiameter } from "@/lib/wiki/graph-model";
+import { fitWikiGraphModel } from "@/lib/wiki/graph-layout";
 import type { PublishedWikiPage } from "@/lib/wiki/repository";
 
 function topic(slug: string, categorySlugs: string[], relatedSlugs: string[] = []): PublishedWikiPage {
@@ -45,6 +46,30 @@ describe("Wiki graph model", () => {
     expect(model.nodes.find(({ slug }) => slug === "c")?.degree).toBe(1);
   });
 
+  it("produces a repeatable serialized first-view layout for the category quadrants", () => {
+    const pages = [
+      topic("ai-topic", ["ai"], ["frontend-topic"]),
+      topic("frontend-topic", ["frontend"], ["backend-topic"]),
+      topic("backend-topic", ["backend"], ["reading-topic"]),
+      topic("reading-topic", ["reading"], ["ai-topic"]),
+    ];
+    const source = buildWikiGraphModel(pages);
+    const first = fitWikiGraphModel(source, 1000, 600);
+    const second = fitWikiGraphModel(source, 1000, 600);
+    const positions = new Map(first.nodes.map(({ slug, x, y }) => [slug, { x, y }]));
+
+    expect(first).toEqual(second);
+    expect(first.edges.every(({ path }) => path.startsWith("M ") && path.includes(" C "))).toBe(true);
+    expect(positions.get("ai-topic")!.x).toBeLessThan(500);
+    expect(positions.get("ai-topic")!.y).toBeLessThan(300);
+    expect(positions.get("frontend-topic")!.x).toBeGreaterThan(500);
+    expect(positions.get("frontend-topic")!.y).toBeLessThan(300);
+    expect(positions.get("backend-topic")!.x).toBeLessThan(500);
+    expect(positions.get("backend-topic")!.y).toBeGreaterThan(300);
+    expect(positions.get("reading-topic")!.x).toBeGreaterThan(500);
+    expect(positions.get("reading-topic")!.y).toBeGreaterThan(300);
+  });
+
   it("reports correct graph totals for a 25-topic graph", () => {
     const pages = Array.from({ length: 25 }, (_, index) => {
       const page = topic(`topic-${index}`, [index % 2 ? "frontend" : "backend"]);
@@ -60,32 +85,26 @@ describe("Wiki graph model", () => {
     expect(model.nodes).toHaveLength(25);
   });
 
-  it("spreads a 32-topic graph into four semantic quadrants with a two-dimensional cluster grid", () => {
-    const categoryNames = ["人工智能", "前端", "后端", "阅读"];
-    const pages = Array.from({ length: 32 }, (_, index) => {
-      const category = categoryNames[index < 11 ? 0 : index < 17 ? 1 : index < 27 ? 2 : 3];
-      const slug = "topic-" + index;
-      const related = index % 4 === 0 ? ["topic-" + ((index + 1) % 32), "topic-" + ((index + 8) % 32)] : ["topic-" + ((index + 1) % 32)];
-      return topic(slug, [category], related);
-    });
-    const fitted = fitWikiGraphModel(buildWikiGraphModel(pages), 1000, 700);
-    const centers = new Map(fitted.clusters.map((cluster) => [cluster.category.name, { x: cluster.x + cluster.width / 2, y: cluster.y + cluster.height / 2 }]));
-    expect(centers.get("人工智能")!.x).toBeLessThan(500);
-    expect(centers.get("人工智能")!.y).toBeLessThan(350);
-    expect(centers.get("前端")!.x).toBeGreaterThan(500);
-    expect(centers.get("前端")!.y).toBeLessThan(350);
-    expect(centers.get("后端")!.x).toBeLessThan(500);
-    expect(centers.get("后端")!.y).toBeGreaterThan(350);
-    expect(centers.get("阅读")!.x).toBeGreaterThan(500);
-    expect(centers.get("阅读")!.y).toBeGreaterThan(350);
-    const aiNodes = fitted.nodes.filter((node) => node.category.name === "人工智能");
-    expect(new Set(aiNodes.map((node) => Math.round(node.y))).size).toBeGreaterThan(2);
-    expect(wikiGraphNodeDiameter(0, false, "low")).toBe(20);
-    expect(wikiGraphNodeDiameter(3, false, "medium")).toBe(24);
-    expect(wikiGraphNodeDiameter(5, false, "high")).toBe(30);
-    const tiers = new Map(fitted.nodes.map((node) => [node.slug, node.tier]));
-    expect([...tiers.values()].filter((tier) => tier === "high")).toHaveLength(5);
-    expect([...tiers.values()].filter((tier) => tier === "medium")).toHaveLength(11);
+  it("ranks only connected topics and gives tied degrees the same tier", () => {
+    const connected = [
+      topic("hub", ["ai"], ["a", "b", "c", "d", "e", "f", "g"]),
+      topic("a", ["ai"], ["b", "c", "d"]),
+      topic("b", ["ai"], ["c", "e"]),
+      ...["c", "d", "e", "f", "g"].map((slug) => topic(slug, ["ai"])),
+    ];
+    const isolated = Array.from({ length: 20 }, (_, index) => topic("isolated-" + index, ["ai"]));
+    const getTiers = (pages: PublishedWikiPage[]) => Object.fromEntries(buildWikiGraphModel(pages).nodes.map(({ slug, tier }) => [slug, tier]));
+    const tiers = getTiers([...connected, ...isolated]);
+
+    expect(tiers).toMatchObject(getTiers(connected));
+    expect(tiers).toMatchObject({ hub: "high", a: "medium", b: "medium", c: "medium", d: "low", e: "low", f: "low", g: "low" });
+    expect(isolated.every(({ slug }) => tiers[slug] === "low")).toBe(true);
+    expect(wikiGraphNodeDiameter(0, "low")).toBe(20);
+    expect(wikiGraphNodeDiameter(3, "medium")).toBe(24);
+    expect(wikiGraphNodeDiameter(5, "high")).toBe(30);
+    expect(wikiGraphNodeDiameter(3, "medium", true)).toBe(26);
+    expect(wikiGraphNodeDiameter(5, "high", true)).toBe(31);
+    expect(wikiGraphNodeDiameter(0, "low", true)).toBe(20);
   });
 
   it("filters topics by title, tags, and category while preserving category-only filtering", () => {
@@ -113,9 +132,7 @@ describe("Wiki graph model", () => {
   });
 
   it("centers a searched node at its current zoom", () => {
-    const model = buildWikiGraphModel([topic("browser", ["frontend"]), topic("api", ["backend"])]);
-    model.width = 1000;
-    model.height = 600;
+    const model = fitWikiGraphModel(buildWikiGraphModel([topic("browser", ["frontend"]), topic("api", ["backend"])]), 1000, 600);
     const browser = model.nodes.find(({ slug }) => slug === "browser")!;
     browser.x = 900;
     browser.y = 100;
@@ -124,11 +141,14 @@ describe("Wiki graph model", () => {
     expect(focusWikiGraphNode(model, "browser", { x: 100, y: -100, scale: 0.5 })).toEqual({ x: -200, y: 100, scale: 0.5 });
   });
 
-  it("shows only high-tier labels by default and reveals focused neighbors", () => {
-    expect(isWikiGraphLabelVisible({ tier: "high", focused: false })).toBe(true);
-    expect(isWikiGraphLabelVisible({ tier: "medium", focused: false })).toBe(false);
-    expect(isWikiGraphLabelVisible({ tier: "low", focused: false })).toBe(false);
-    expect(isWikiGraphLabelVisible({ tier: "low", focused: true })).toBe(true);
+  it("adds one or two category fallback labels without duplicating global high-tier labels", () => {
+    const backends = Array.from({ length: 10 }, (_, index) => topic("backend-" + index, ["backend"]));
+    const frontends = Array.from({ length: 9 }, (_, index) => topic("frontend-" + index, ["frontend"]));
+    const pages = [...backends, ...frontends, topic("ai-hub", ["ai"], backends.slice(0, 6).map(({ slug }) => slug))];
+    const nodes = buildWikiGraphModel(pages).nodes;
+
+    expect(wikiGraphDefaultLabelSlugs(nodes)).toEqual(new Set(["ai-hub", "backend-0", "backend-1", "frontend-0"]));
+    expect(wikiGraphDefaultLabelSlugs([...nodes].reverse())).toEqual(wikiGraphDefaultLabelSlugs(nodes));
   });
 
 });

@@ -3,6 +3,8 @@ import { createElement } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WikiGraph } from "@/components/wiki-graph";
+import { buildWikiGraphModel } from "@/lib/wiki/graph-model";
+import { fitWikiGraphModel } from "@/lib/wiki/graph-layout";
 import type { PublishedWikiPage } from "@/lib/wiki/repository";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -98,11 +100,40 @@ describe("Wiki graph selection and search", () => {
     expect(screen.getByRole("button", { name: "选中主题：技术阅读", pressed: true })).toBeTruthy();
   });
 
+  it("opens articles on demand and starts each topic with its article list collapsed", () => {
+    render(createElement(WikiGraph, { pages, initialSelectedSlug: "agent" }));
+
+    const disclosure = screen.getByText("关联文章 1");
+    const articles = disclosure.closest("details");
+    expect(articles?.open).toBe(false);
+
+    fireEvent.click(disclosure);
+    expect(articles?.open).toBe(true);
+    const article = screen.getByRole("link", { name: "工具调用" });
+    expect(article.getAttribute("href")).toBe("/articles/1");
+    expect(article.getAttribute("target")).toBe("_blank");
+
+    fireEvent.click(disclosure);
+    expect(articles?.open).toBe(false);
+    fireEvent.click(disclosure);
+    fireEvent.click(screen.getByRole("button", { name: "技术阅读" }));
+    expect(screen.getByText("关联文章 1").closest("details")?.open).toBe(false);
+  });
+
   it("shows the selected-topic panel for a preview of the selection state", () => {
     render(createElement(WikiGraph, { pages, initialSelectedSlug: "agent" }));
 
     expect(screen.getByRole("complementary", { name: "Agent主题详情" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "选中主题：Agent" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("renders the server-provided first-view paths before viewport measurement", () => {
+    const initialGraph = fitWikiGraphModel(buildWikiGraphModel(pages), 1000, 600);
+    render(createElement(WikiGraph, { pages, initialGraph }));
+
+    const renderedPaths = document.querySelectorAll('svg[class*="edges"] path');
+    expect(renderedPaths).toHaveLength(initialGraph.edges.length);
+    expect([...renderedPaths].map((path) => path.getAttribute("d"))).toEqual(initialGraph.edges.map(({ path }) => path));
   });
 
 });

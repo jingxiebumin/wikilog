@@ -1,23 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { Minus, Plus, RotateCcw, Search, X } from "lucide-react";
+import { ChevronDown, Minus, Plus, RotateCcw, Search, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import type { PublishedWikiPage } from "@/lib/wiki/repository";
 import {
   buildWikiGraphModel,
-  fitWikiGraphModel,
   filterWikiGraphNodes,
   focusWikiGraphNode,
-  isWikiGraphLabelVisible,
+  wikiGraphDefaultLabelSlugs,
   wikiGraphNodeDiameter,
   type WikiGraphTransform,
+  type WikiGraphModel,
 } from "@/lib/wiki/graph-model";
+import { fitWikiGraphModel } from "@/lib/wiki/graph-layout";
+import { GRAPH_LABEL_FONT_SIZE, GRAPH_LABEL_LINE_HEIGHT, placeWikiGraphLabels } from "@/lib/wiki/graph-labels";
 import styles from "@/app/wiki/wiki.module.css";
 
-type WikiGraphProps = { pages: PublishedWikiPage[]; initialSelectedSlug?: string };
+type WikiGraphProps = { pages: PublishedWikiPage[]; initialSelectedSlug?: string; initialGraph?: WikiGraphModel };
 type GraphStyle = CSSProperties & { [property: `--${string}`]: string | number };
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+const estimateText = (text: string) => [...text].reduce((width, character) => width + (character.codePointAt(0)! < 256 ? 8 : 13), 0);
 
 function curvePath(from: { x: number; y: number }, to: { x: number; y: number }, crossCategory: boolean) {
   const dx = to.x - from.x;
@@ -29,26 +32,34 @@ function curvePath(from: { x: number; y: number }, to: { x: number; y: number },
   return `M ${from.x} ${from.y} C ${from.x + dx / 3 + offsetX} ${from.y + dy / 3 + offsetY}, ${to.x - dx / 3 + offsetX} ${to.y - dy / 3 + offsetY}, ${to.x} ${to.y}`;
 }
 
-export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
+export function WikiGraph({ pages, initialSelectedSlug, initialGraph }: WikiGraphProps) {
   const gradientPrefix = useId();
   const viewportRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; origin: WikiGraphTransform; moved: boolean } | undefined>(undefined);
   const ignoreCanvasClick = useRef(false);
   const [selectedSlug, setSelectedSlug] = useState(initialSelectedSlug);
   const [hoveredSlug, setHoveredSlug] = useState<string>();
+  const [hoveredRelatedSlug, setHoveredRelatedSlug] = useState<string>();
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [transform, setTransform] = useState<WikiGraphTransform>({ x: 0, y: 0, scale: 1 });
   const baseGraph = useMemo(() => buildWikiGraphModel(pages), [pages]);
-  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
+  const defaultLabels = useMemo(() => wikiGraphDefaultLabelSlugs(baseGraph.nodes), [baseGraph]);
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0, controls: undefined as { x: number; y: number; width: number; height: number } | undefined });
+  const [measureText, setMeasureText] = useState(() => estimateText);
   const viewportSizeRef = useRef(viewportSize);
-  const graph = useMemo(() => fitWikiGraphModel(baseGraph, viewportSize.width, viewportSize.height), [baseGraph, viewportSize]);
+  const graph = useMemo(() => {
+    if (!viewportSize.width && !viewportSize.height && initialGraph) return initialGraph;
+    return fitWikiGraphModel(baseGraph, viewportSize.width || 1000, viewportSize.height || 600);
+  }, [baseGraph, initialGraph, viewportSize.width, viewportSize.height]);
   const matchingNodes = useMemo(() => filterWikiGraphNodes(graph.nodes, query, "all"), [graph.nodes, query]);
   const matchingSlugs = useMemo(() => new Set(matchingNodes.map(({ slug }) => slug)), [matchingNodes]);
   const selected = graph.nodes.find(({ slug }) => slug === selectedSlug);
-  const activeSlug = selectedSlug ?? hoveredSlug;
+  const activeSlug = hoveredRelatedSlug ?? selectedSlug ?? hoveredSlug;
   const activeNode = graph.nodes.find(({ slug }) => slug === activeSlug);
-  const activeSlugs = new Set(activeNode ? [activeNode.slug, ...activeNode.relatedPages.map(({ slug }) => slug)] : []);
+  const activeSlugs = useMemo(() => new Set(activeNode ? [activeNode.slug, ...activeNode.relatedPages.map(({ slug }) => slug)] : []), [activeNode]);
+  const labels = useMemo(() => placeWikiGraphLabels(graph, transform, defaultLabels, activeSlugs, measureText, viewportSize.controls), [graph, transform, defaultLabels, activeSlugs, measureText, viewportSize.controls]);
   const hubs = graph.nodes.filter((node) => node.degree > 0)
     .sort((left, right) => right.degree - left.degree || left.title.localeCompare(right.title, "zh-CN"))
     .slice(0, 5);
@@ -63,6 +74,7 @@ export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
     setSelectedSlug(undefined);
     setQuery("");
     setHoveredSlug(undefined);
+    setHoveredRelatedSlug(undefined);
     setCategoryFilter("all");
   }, []);
   const resetCanvas = () => {
@@ -81,9 +93,13 @@ export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
+    const controls = controlsRef.current;
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
-      const next = { width: Math.round(entry.contentRect.width), height: Math.round(entry.contentRect.height) };
+      const next = {
+        width: Math.round(entry.contentRect.width), height: Math.round(entry.contentRect.height),
+        controls: controls ? { x: controls.offsetLeft, y: controls.offsetTop, width: controls.offsetWidth, height: controls.offsetHeight } : undefined,
+      };
       if (next.width === viewportSizeRef.current.width && next.height === viewportSizeRef.current.height) return;
       viewportSizeRef.current = next;
       setViewportSize(next);
@@ -91,7 +107,30 @@ export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
     });
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, []);
+  }, [pages.length]);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport || typeof CanvasRenderingContext2D === "undefined") return;
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) return;
+    let active = true;
+    const setFont = () => {
+      if (!active) return;
+      context.font = "600 " + GRAPH_LABEL_FONT_SIZE + "px " + getComputedStyle(viewport).fontFamily;
+      const widths = new Map<string, number>();
+      setMeasureText(() => (text: string) => {
+        const cached = widths.get(text);
+        if (cached !== undefined) return cached;
+        const width = context.measureText(text).width;
+        widths.set(text, width);
+        return width;
+      });
+    };
+    setFont();
+    void document.fonts?.ready.then(setFont);
+    return () => { active = false; };
+  }, [pages.length]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -135,6 +174,7 @@ export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
     dragRef.current = undefined;
   };
   const selectNode = (slug: string, center: boolean) => {
+    setHoveredRelatedSlug(undefined);
     setSelectedSlug(slug);
     setQuery("");
     if (center) setTransform((current) => focusWikiGraphNode(graph, slug, current));
@@ -155,6 +195,8 @@ export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
   const detailScale = transform.scale > 0 ? 1 / transform.scale : 1;
   const layerStyle: GraphStyle = {
     "--graph-detail-scale": detailScale,
+    "--graph-label-size": GRAPH_LABEL_FONT_SIZE + "px",
+    "--graph-label-line-height": GRAPH_LABEL_LINE_HEIGHT + "px",
     width: graph.width, height: graph.height,
     transform: `translate(calc(-50% + ${transform.x}px), calc(-50% + ${transform.y}px)) scale(${transform.scale})`,
   };
@@ -171,9 +213,12 @@ export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
           }} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={endDrag} onPointerCancel={endDrag} ref={viewportRef} role="group" tabIndex={0}>
             <div aria-hidden="true" className={styles.canvasWash} />
             <div className={styles.graphLayer} style={layerStyle}>
-              {graph.clusters.map((cluster) => <div aria-hidden="true" className={[styles.cluster, categoryFilter !== "all" && categoryFilter !== cluster.category.slug ? styles.clusterMuted : ""].join(" ")} key={cluster.category.slug} style={{ left: cluster.x, top: cluster.y, width: cluster.width, height: cluster.height, borderColor: `${cluster.category.color}32`, background: cluster.category.cluster, color: cluster.category.color }}>
-                <span className={styles.clusterLabel} style={{ scale: clamp(0.8 / transform.scale, detailScale, 3) }}>{cluster.category.name}</span>
-              </div>)}
+              <svg aria-hidden="true" className={styles.clusterLayer} height={graph.height} width={graph.width}>
+                {graph.clusters.map((cluster) => <path className={categoryFilter !== "all" && categoryFilter !== cluster.category.slug ? styles.clusterMuted : undefined}
+                  d={cluster.outline} fill={cluster.category.cluster} key={cluster.category.slug} stroke={cluster.category.color} strokeOpacity={0.19} />)}
+              </svg>
+              {graph.clusters.map((cluster) => <span aria-hidden="true" className={[styles.clusterLabel, categoryFilter !== "all" && categoryFilter !== cluster.category.slug ? styles.clusterMuted : ""].join(" ")}
+                key={cluster.category.slug} style={{ left: cluster.labelX, top: cluster.labelY, color: cluster.category.color }}>{cluster.category.name}</span>)}
               <svg aria-hidden="true" className={styles.edges} height={graph.height} viewBox={`0 0 ${graph.width} ${graph.height}`} width={graph.width}>
                 <defs>
                   {graph.edges.map((edge, index) => edge.crossCategory && (
@@ -189,9 +234,11 @@ export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
                   const filtered = !matchingSlugs.has(edge.from.slug) || !matchingSlugs.has(edge.to.slug) ||
                     (categoryFilter !== "all" && (categoryFilter !== edge.from.category.slug || categoryFilter !== edge.to.category.slug));
                   const muted = activeSlug ? !active : filtered;
+                  const distance = Math.hypot(edge.from.x - edge.to.x, edge.from.y - edge.to.y);
+                  const idleOpacity = edge.crossCategory ? clamp(0.18 - distance / Math.hypot(graph.width, graph.height) * 0.26, 0.055, 0.15) : 0.14;
                   const edgeStroke = edge.crossCategory ? `url(#${gradientPrefix}-gradient-${index})` : "#94a3b8";
                   return <path className={[styles.edge, edge.crossCategory ? styles.edgeCrossCategory : "", active ? styles.edgeActive : "", muted ? styles.edgeMuted : ""].join(" ")}
-                    d={curvePath(edge.from, edge.to, edge.crossCategory)} key={edge.key} stroke={edgeStroke} />;
+                    d={edge.path ?? curvePath(edge.from, edge.to, edge.crossCategory)} key={edge.key} stroke={edgeStroke} style={{ "--edge-idle-opacity": idleOpacity } as GraphStyle} />;
                 })}
               </svg>
               {graph.nodes.map((node) => {
@@ -202,15 +249,13 @@ export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
                 const bridge = node.bridgeCategories.length > 0;
                 const hub = node.tier === "high";
                 const isSelected = selectedSlug === node.slug;
-                const showLabel = isWikiGraphLabelVisible({ tier: node.tier, bridge, hub, focused });
-                const diameter = wikiGraphNodeDiameter(node.degree, bridge, node.tier);
+                const label = labels.get(node.slug);
+                const diameter = wikiGraphNodeDiameter(node.degree, node.tier, bridge);
                 const nodeStyle: GraphStyle = {
                   "--node-size": `${bridge ? diameter / Math.SQRT2 : diameter}px`,
                   "--node-color": node.category.color,
                   "--node-pale": node.category.pale,
                 };
-                const labelTop = diameter / 2 + 10;
-                const labelStyle: GraphStyle = { "--node-label-top": `${labelTop}px` };
                 return <span className={[styles.nodeWrap, dimmed ? styles.dimmedNode : ""].join(" ")} key={node.slug} style={{ left: node.x, top: node.y }}>
                   <button
                     aria-label={`选中主题：${node.title}`} aria-pressed={isSelected}
@@ -220,12 +265,12 @@ export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
                     onBlur={() => setHoveredSlug((current) => current === node.slug ? undefined : current)}
                     onMouseEnter={() => setHoveredSlug(node.slug)} onMouseLeave={() => setHoveredSlug(undefined)}
                     onPointerDown={(event) => event.stopPropagation()} style={nodeStyle} type="button" />
-                  {showLabel ? <span aria-hidden="true" className={styles.nodeLabel} onClick={(event) => { event.stopPropagation(); selectNode(node.slug, false); }} onDoubleClick={(event) => { event.stopPropagation(); openTopic(node.slug); }} onMouseEnter={() => setHoveredSlug(node.slug)} onMouseLeave={() => setHoveredSlug(undefined)} onPointerDown={(event) => event.stopPropagation()} style={{ ...labelStyle, width: node.labelWidth ?? 180 }}>{(node.labelText ?? node.title).split("\n").map((line, index) => <span key={line + index}>{index ? <br /> : null}{line}</span>)}</span> : null}
+                  {label ? <span aria-hidden="true" className={styles.nodeLabel} onClick={(event) => { event.stopPropagation(); selectNode(node.slug, false); }} onDoubleClick={(event) => { event.stopPropagation(); openTopic(node.slug); }} onMouseEnter={() => setHoveredSlug(node.slug)} onMouseLeave={() => setHoveredSlug(undefined)} onPointerDown={(event) => event.stopPropagation()} style={{ left: label.x, top: label.y, width: label.width }}>{label.lines.map((line, index) => <span key={line + index}>{line}</span>)}</span> : null}
                 </span>;
               })}
             </div>
           </div>
-          <div className={styles.floatingControls}>
+          <div className={styles.floatingControls} ref={controlsRef}>
             <button aria-label="重置位置" onClick={resetCanvas} title="重置位置" type="button"><RotateCcw size={15} /></button>
 
             <button aria-label="缩小" onClick={() => updateZoom(-0.1)} title="缩小" type="button"><Minus size={15} /></button>
@@ -236,7 +281,7 @@ export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
 
         <aside aria-label={selected ? `${selected.title}主题详情` : "图谱概览"} className={styles.sidePanel}>
           {searchPanel}
-          <div className={`${styles.panelContent} thin-scrollbar`} key={selected?.slug}>
+          <div className={styles.panelContent} key={selected?.slug}>
             {selected ? <>
                 <div className={styles.panelHeading}><div><span className={styles.panelEyebrow}>主题详情</span><h2>{selected.title}</h2></div><button aria-label="关闭主题详情" className={styles.closeButton} onClick={clearSelection} title="关闭" type="button"><X size={16} /></button></div>
                 <div className={styles.detailMeta}>
@@ -249,20 +294,20 @@ export function WikiGraph({ pages, initialSelectedSlug }: WikiGraphProps) {
                 <div className={styles.detailStats}><span>相关主题<strong>{selected.degree}</strong></span><span>关联文章<strong>{selected.sources.length}</strong></span></div>
                 <section className={styles.panelSection}>
                   <h3>相关主题</h3>
-                  {selected.relatedPages.length ? <ul>{selected.relatedPages.map((related) => <li key={related.slug}>
-                    <button onClick={() => selectNode(related.slug, true)} title={related.title} type="button">
-                      <span className={styles.rowTitle}>{related.title}</span><span aria-hidden="true">→</span>
+                  {selected.relatedPages.length ? <ul className={styles.relatedTopics}>{selected.relatedPages.map((related) => <li key={related.slug}>
+                    <button onClick={() => selectNode(related.slug, true)} onMouseEnter={() => setHoveredRelatedSlug(related.slug)} onMouseLeave={() => setHoveredRelatedSlug(undefined)} title={related.title} type="button">
+                      <span className={styles.rowTitle}>{related.title}</span>
                     </button>
                   </li>)}</ul> : <p className={styles.noItems}>暂无相关主题</p>}
                 </section>
-                <section className={styles.panelSection}>
-                  <h3>关联文章</h3>
+                <details className={styles.panelSection}>
+                  <summary className={styles.articleDisclosure}>关联文章 {selected.sources.length}<ChevronDown aria-hidden="true" size={15} /></summary>
                   {selected.sources.length ? <ul>{selected.sources.map((source) => <li key={source.articleVersionId}>
                     <Link href={`/articles/${source.articleSlug}`} rel="noopener" target="_blank" title={source.articleTitle}>
                       <span className={styles.rowTitle}>{source.articleTitle}</span><span aria-hidden="true">↗</span>
                     </Link>
                   </li>)}</ul> : <p className={styles.noItems}>暂无关联文章</p>}
-                </section>
+                </details>
             </> : <>
                 <div className={styles.panelHeading}><div><span className={styles.panelEyebrow}>图谱概览</span><h2>知识网络</h2></div></div>
                 <div className={styles.overviewStats}><div><strong>{graph.stats.nodes}</strong><span>节点</span></div><div><strong>{graph.stats.connections}</strong><span>连接</span></div><div><strong>{graph.stats.articles}</strong><span>关联文章</span></div></div>

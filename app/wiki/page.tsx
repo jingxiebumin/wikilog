@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { WikiGraph } from "@/components/wiki-graph";
 import { listPublishedWikiPages } from "@/lib/wiki/service";
+import { buildWikiGraphModel } from "@/lib/wiki/graph-model";
+import { fitWikiGraphModel } from "@/lib/wiki/graph-layout";
 import type { PublishedWikiPage } from "@/lib/wiki/repository";
 
 async function previewPages(): Promise<PublishedWikiPage[]> {
@@ -48,5 +50,6 @@ export default async function WikiPage({ searchParams }: { searchParams?: Promis
   const previewMode = process.env.NODE_ENV === "development" && params?.graphPreview === "25";
   const pages = previewMode ? await previewPages() : await listPublishedWikiPages();
   const initialSelectedSlug = previewMode && pages.some(({ slug }) => slug === params?.graphPreviewSelected) ? params?.graphPreviewSelected : undefined;
-  return <WikiGraph initialSelectedSlug={initialSelectedSlug} pages={pages} />;
+  const initialGraph = fitWikiGraphModel(buildWikiGraphModel(pages), 1000, 600);
+  return <WikiGraph initialGraph={initialGraph} initialSelectedSlug={initialSelectedSlug} pages={pages} />;
 }
