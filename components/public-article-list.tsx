@@ -6,7 +6,7 @@ import { Bookmark, Clock3 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "@/components/toast";
 import type { Article, Category } from "@/lib/content";
-import { getArticleCoverPath, getArticleSummaryLine, getTaxonomyDisplayNames } from "@/lib/public-presentation";
+import { getArticleSummaryLine, getArticleThumbnailPath, getTaxonomyDisplayNames } from "@/lib/public-presentation";
 
 const PAGE_SIZE = 10;
 
@@ -88,6 +88,7 @@ export function PublicArticleList({ initialPage, categories, tags }: { initialPa
         <div aria-busy={loading} aria-live="polite" className="public-article-list">
           {articles.map((article) => {
             const category = categories.find(({ slug }) => slug === article.category);
+            const thumbnail = getArticleThumbnailPath(article);
             return (
               <article className="public-article-row" key={article.slug}>
                 <div className="public-article-row-copy">
@@ -103,13 +104,16 @@ export function PublicArticleList({ initialPage, categories, tags }: { initialPa
                     <span className="public-article-tags">{getTaxonomyDisplayNames(article.tags, tags).replaceAll("、", " #")}</span>
                   </div>
                 </div>
-                <Image
-                  alt={`${article.title} 封面`}
-                  className={`public-article-cover cover-${article.cover}`}
-                  height={64}
-                  src={getArticleCoverPath(article.cover)}
-                  width={96}
-                />
+                {thumbnail ? (
+                  <Image
+                    alt={`${article.title} 封面`}
+                    className={`public-article-cover cover-${article.cover}`}
+                    height={64}
+                    src={thumbnail}
+                    unoptimized
+                    width={96}
+                  />
+                ) : null}
               </article>
             );
           })}

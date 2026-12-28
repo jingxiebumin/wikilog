@@ -2,20 +2,23 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowUpRight, Clock3 } from "lucide-react";
 import { getCategory, type Article } from "@/lib/content";
+import { getArticleThumbnailPath } from "@/lib/public-presentation";
 
 export function ArticleCard({ article, summary, variant = "default" }: { article: Article; summary?: string; variant?: "default" | "compact" }) {
   const category = getCategory(article.category);
   const compact = variant === "compact";
+  const thumbnail = getArticleThumbnailPath(article);
 
   return (
     <article className={`article-card${compact ? " article-card-compact bg-white/75 backdrop-blur-xl border border-white/65 rounded-xl p-5" : ""}`}>
-      {!compact ? (
+      {!compact && thumbnail ? (
         <Link aria-label={`阅读：${article.title}`} className="article-cover-link" href={`/articles/${article.slug}`} rel="noreferrer" target="_blank">
           <Image
             alt=""
             className={`article-cover cover-${article.cover}`}
             height={304}
-            src={`/covers/${article.cover}.svg`}
+            src={thumbnail}
+            unoptimized
             width={560}
           />
           <span aria-hidden="true" className="cover-arrow"><ArrowUpRight size={18} /></span>
