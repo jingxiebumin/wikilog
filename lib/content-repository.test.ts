@@ -278,16 +278,21 @@ describe("PostgreSQL public content repository", () => {
     expect(byTag).toEqual([]);
   });
 
-  it("returns the database category name and tone with tagged articles", async () => {
+  it("returns the database category and all active tags with tagged articles", async () => {
     const article = await createArticle({ slug: "tagged", title: "带标签的文章", contentText: "公开正文" });
     await database.query("UPDATE categories SET slug = 'frontend', name = '前端', tone = 'coral' WHERE slug = 'engineering'");
+    await database.query("INSERT INTO tags (id, slug, name) VALUES ('00000000-0000-0000-0000-000000000013', 'also-visible', '共现标签')");
+    await database.query("UPDATE tags SET del_flag = true WHERE slug = 'removed'");
     await database.query(
-      "INSERT INTO article_version_tags (article_version_id, tag_id) VALUES ($1, '00000000-0000-0000-0000-000000000011')",
+      `INSERT INTO article_version_tags (article_version_id, tag_id)
+       VALUES ($1, '00000000-0000-0000-0000-000000000011'),
+              ($1, '00000000-0000-0000-0000-000000000012'),
+              ($1, '00000000-0000-0000-0000-000000000013')`,
       [article.versionId],
     );
 
-    await expect(listTagArticlesFromDatabase("visible")).resolves.toMatchObject([
-      { slug: "tagged", category: "frontend", categoryDetails: { name: "前端", tone: "coral" } },
-    ]);
+    const results = await listTagArticlesFromDatabase("visible");
+    expect(results).toMatchObject([{ slug: "tagged", category: "frontend", categoryDetails: { name: "前端", tone: "coral" } }]);
+    expect([...results[0].tags].sort()).toEqual(["also-visible", "visible"]);
   });
 });

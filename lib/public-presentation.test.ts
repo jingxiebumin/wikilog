@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RichTextDocument } from "@/lib/articles/rich-text";
-import { getArticleCoverPath, getArticleSummaryLine, getArticleThumbnailPath, getTaxonomyDisplayNames } from "@/lib/public-presentation";
+import { getArticleCoverPath, getArticleSummaryLine, getArticleThumbnailPath, getTaxonomyDisplayNames, rankTagsByArticleCount } from "@/lib/public-presentation";
 
 describe("public article presentation", () => {
   it("keeps a summary on one line and truncates long text", () => {
@@ -59,5 +59,21 @@ describe("public article presentation", () => {
 
   it("renders managed taxonomy names while retaining unknown identifiers", () => {
     expect(getTaxonomyDisplayNames(["db", "legacy"], [{ slug: "db", name: "数据库" }])).toBe("数据库、legacy");
+  });
+
+  it("ranks tags by number of articles, breaks ties by name, and omits unused tags", () => {
+    const tags = [
+      { slug: "unused", name: "CSS" },
+      { slug: "vue", name: "Vue.js" },
+      { slug: "redis", name: "Redis" },
+      { slug: "git", name: "Git" },
+    ];
+    const articles = [{ tags: ["vue", "redis", "redis"] }, { tags: ["vue", "git"] }];
+
+    expect(rankTagsByArticleCount(tags, articles)).toEqual([
+      { slug: "vue", name: "Vue.js", count: 2 },
+      { slug: "git", name: "Git", count: 1 },
+      { slug: "redis", name: "Redis", count: 1 },
+    ]);
   });
 });

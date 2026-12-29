@@ -1,35 +1,63 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowUpRight, Hash } from "lucide-react";
-import { listPublishedArticles, listTags } from "@/lib/public-content";
+import { PublicArticleRow } from "@/components/public-article-row";
+import { listArticlesForTag, listPublishedArticles, listTags } from "@/lib/public-content";
+import { rankTagsByArticleCount } from "@/lib/public-presentation";
 
 export const metadata: Metadata = { title: "标签索引" };
 export const dynamic = "force-dynamic";
 
-export default async function TagsPage() {
-  const [tags, articles] = await Promise.all([listTags(), listPublishedArticles()]);
-  const visibleTags = tags
-    .map((tag) => ({ ...tag, count: articles.filter((article) => article.tags.includes(tag.slug)).length }))
-    .filter((tag) => tag.count > 0)
-    .sort((left, right) => left.name.localeCompare(right.name, "zh-CN"));
+type TagsPageProps = { searchParams: Promise<{ tag?: string | string[] }> };
+
+export default async function TagsPage({ searchParams }: TagsPageProps) {
+  const [{ tag: requestedTag }, tags, articles] = await Promise.all([searchParams, listTags(), listPublishedArticles()]);
+  const visibleTags = rankTagsByArticleCount(tags, articles);
+  const selectedTag = visibleTags.find(({ slug }) => slug === requestedTag) ?? visibleTags[0];
+  const selectedArticles = selectedTag ? await listArticlesForTag(selectedTag.slug) : [];
+  const totalMarks = visibleTags.reduce((sum, tag) => sum + tag.count, 0);
 
   return (
     <div className="page index-page">
-      <div className="page-heading">
+      <div className="page-heading tags-heading">
         <p className="eyebrow"><span className="eyebrow-mark" /> 内容地图 / 02</p>
-        <h1>标签索引</h1>
-        <p>跨越不同主题，找到反复出现的关键词。</p>
+        <div className="tags-title-row">
+          <h1>标签索引</h1>
+          <p className="tags-stats">{visibleTags.length} 个标签 / 共 {totalMarks} 次标记</p>
+        </div>
+        <p className="tags-description">跨越不同主题，找到反复出现的关键词。</p>
       </div>
-      <div className="tag-directory">
-        {visibleTags.map((tag, index) => (
-          <Link className="tag-directory-row" href={`/tags/${tag.slug}`} key={tag.slug}>
-            <span className="directory-index">{String(index + 1).padStart(2, "0")}</span>
-            <Hash aria-hidden="true" className="tag-hash" size={17} />
-            <strong>{tag.name}</strong>
-            <span className="directory-count">{String(tag.count).padStart(2, "0")} 篇</span>
-            <ArrowUpRight aria-hidden="true" className="directory-arrow" size={18} />
-          </Link>
-        ))}
+      <div className="tags-layout">
+        {selectedTag ? (
+          <>
+            <nav aria-label="文章标签" className="tags-panel tags-sidebar">
+              {visibleTags.map((tag) => (
+                <Link
+                  aria-current={tag.slug === selectedTag.slug ? "page" : undefined}
+                  className="tags-option"
+                  href={{ pathname: "/tags", query: { tag: tag.slug } }}
+                  key={tag.slug}
+                  scroll={false}
+                >
+                  <span>{tag.name}</span>
+                  <span className="tags-count">{tag.count} 篇</span>
+                </Link>
+              ))}
+            </nav>
+            <section aria-labelledby="tag-heading" className="tags-panel tags-articles">
+              <div className="section-heading">
+                <h2 id="tag-heading">#{selectedTag.name}</h2>
+                <span className="result-count">{selectedArticles.length} 篇</span>
+              </div>
+              <div className="public-article-list">
+                {selectedArticles.map((article) => (
+                  <PublicArticleRow article={article} category={article.categoryDetails} key={article.slug} tags={tags} />
+                ))}
+              </div>
+            </section>
+          </>
+        ) : (
+          <div className="tags-panel tags-articles"><p className="form-help">还没有文章标签。</p></div>
+        )}
       </div>
     </div>
   );

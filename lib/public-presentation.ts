@@ -40,3 +40,23 @@ export function getTaxonomyDisplayNames(slugs: string[], options: Array<{ slug: 
   const names = new Map(options.map(({ slug, name }) => [slug, name]));
   return slugs.map((slug) => names.get(slug) ?? slug).join("、");
 }
+
+export function rankTagsByArticleCount(tags: Array<{ slug: string; name: string }>, articles: Pick<Article, "tags">[]) {
+  const counts = new Map<string, number>();
+  for (const article of articles) {
+    for (const slug of new Set(article.tags)) {
+      counts.set(slug, (counts.get(slug) ?? 0) + 1);
+    }
+  }
+
+  return tags
+    .map((tag) => ({ ...tag, count: counts.get(tag.slug) ?? 0 }))
+    .filter((tag) => tag.count > 0)
+    .sort((left, right) => {
+      const leftHasChinese = /\p{Script=Han}/u.test(left.name);
+      const rightHasChinese = /\p{Script=Han}/u.test(right.name);
+      return right.count - left.count
+        || Number(leftHasChinese) - Number(rightHasChinese)
+        || left.name.localeCompare(right.name, leftHasChinese ? "zh-CN" : "en");
+    });
+}

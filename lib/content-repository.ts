@@ -185,7 +185,14 @@ export async function findPublishedArticleFromDatabase(slug: string): Promise<Ar
 
 export async function listTagArticlesFromDatabase(tagSlug: string) {
   const result = await getPool().query<ArticleRow & { category_name: string; category_tone: ArticleCategory["tone"] }>(
-    selectPublishedArticles(", c.name AS category_name, c.tone AS category_tone") + " AND t.slug = $1\n" + groupByArticle,
+    selectPublishedArticles(", c.name AS category_name, c.tone AS category_tone") + `
+      AND EXISTS (
+        SELECT 1
+        FROM article_version_tags avt_match
+        JOIN tags t_match ON t_match.id = avt_match.tag_id AND t_match.del_flag = false
+        WHERE avt_match.article_version_id = v.id AND avt_match.del_flag = false AND t_match.slug = $1
+      )
+    ` + groupByArticle,
     [tagSlug],
   );
   return result.rows.map((row) => ({
