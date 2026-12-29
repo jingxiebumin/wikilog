@@ -1,7 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowUpRight } from "lucide-react";
-import { SearchForm } from "@/components/search-form";
+import { SearchDraftProvider, SearchForm } from "@/components/search-form";
 import { SiteNavigation } from "@/components/site-navigation";
 import { BackToTop } from "@/components/back-to-top";
 import { getCurrentSession, publicAuthEnabled } from "@/lib/auth/service";
@@ -9,7 +9,7 @@ import { getCurrentSession, publicAuthEnabled } from "@/lib/auth/service";
 export async function SiteShell({ children }: { children: React.ReactNode }) {
   const session = await getCurrentSession();
   return (
-    <div className="site-frame">
+    <SearchDraftProvider><div className="site-frame">
       <div className="main-column">
         <header className="topbar">
           <Link aria-label="Wikilog 首页" className="brand" href="/">
@@ -29,6 +29,6 @@ export async function SiteShell({ children }: { children: React.ReactNode }) {
         </footer>
         <BackToTop />
       </div>
-    </div>
+    </div></SearchDraftProvider>
   );
 }

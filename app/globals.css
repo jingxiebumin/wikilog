@@ -113,11 +113,6 @@ body:has(:is(.admin-markdown-page, .admin-ai-page)) {
   --line: #e5e7eb;
   --line-strong: #d1d5db;
 
-  /* 阅读区表面 */
-  --glass-surface: rgb(255 255 255 / 75%);
-  --glass-border: rgb(255 255 255 / 65%);
-  --glass-shadow: 0 14px 34px rgb(31 41 55 / 8%);
-
   /* 字体族 */
   --mono: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
   --sans: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", Arial, sans-serif;
@@ -645,6 +640,10 @@ input:focus-visible {
   color: #9ba39e;
 }
 
+.search-form input::-webkit-search-cancel-button {
+  display: none;
+}
+
 .search-form input:focus-visible {
   outline: 0;
 }
@@ -809,15 +808,21 @@ input:focus-visible {
 }
 
 .home-main,
-.home-aside {
+.home-aside,
+.search-panel,
+.article-reading-card,
+.article-aside-panel {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 14px 34px rgb(31 41 55 / 12%);
+}
+
+.home-main,
+.home-aside,
+.search-panel {
   min-width: 0;
   padding: 22px;
-  background: var(--glass-surface);
-  border: 1px solid var(--glass-border);
   border-radius: 14px;
-  box-shadow: var(--glass-shadow);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
 }
 
 .back-to-top {
@@ -1592,7 +1597,7 @@ input:focus-visible {
   font-size: 13px;
 }
 
-.search-main-form .search-form button {
+.search-main-form .search-form button[type="submit"] {
   width: 36px;
   height: 36px;
   flex-basis: 36px;
@@ -1600,39 +1605,81 @@ input:focus-visible {
   background: var(--green);
 }
 
-.search-main-form .search-form button:hover {
+.search-main-form .search-form button[type="submit"]:hover {
   background: var(--ink);
 }
 
 .search-results-heading {
-  max-width: 650px;
   padding-bottom: 13px;
   border-bottom: 1px solid var(--line);
 }
 
-.search-result {
-  position: relative;
-  min-width: 0;
+.search-results-heading h2 {
+  overflow-wrap: anywhere;
+}
+
+.search-relaxed {
+  margin: 0 0 12px;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.search-result-meta {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px 10px;
+}
+
+.search-result-list > .public-article-row:last-child {
+  border-bottom: 0;
 }
 
 .match-label {
-  position: absolute;
-  z-index: 1;
-  top: 10px;
-  left: 10px;
-  padding: 4px 6px;
-  color: #ffffff;
+  padding: 3px 6px;
   border-radius: 2px;
   font-family: var(--mono);
   font-size: 9px;
+  white-space: nowrap;
 }
 
 .match-title {
-  background: var(--coral);
+  color: #783d30;
+  background: var(--coral-soft);
 }
 
 .match-body {
-  background: var(--blue);
+  color: #284a6a;
+  background: #eaf1f8;
+}
+
+.search-result-list .search-result-snippet {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.search-snippet-label {
+  margin-right: 6px;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.search-result-list mark {
+  padding: 0;
+  color: inherit;
+  background: #ffecad;
+  border-radius: 2px;
+}
+
+.search-result-cover {
+  display: block;
+  overflow: hidden;
+}
+
+.search-result-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .search-empty {
@@ -1663,17 +1710,44 @@ input:focus-visible {
   font-size: 11px;
 }
 
-.search-empty > a {
+.search-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.search-empty-actions > a {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  padding: 5px 8px;
   color: var(--ink-soft);
+  border: 1px solid var(--line);
+  border-radius: 3px;
   font-size: 11px;
   white-space: nowrap;
 }
 
-.search-empty > a:hover {
+.search-empty-actions > a:hover, .search-latest a:hover {
   color: var(--coral);
+}
+
+.search-latest {
+  margin-top: 20px;
+  font-size: 13px;
+}
+
+.search-latest h3 {
+  margin: 0;
+  font-weight: 600;
+}
+
+.search-latest ul {
+  margin: 8px 0 0;
+  padding-inline-start: 18px;
+  line-height: 1.8;
+  list-style: disc;
 }
 
 .search-prompt {
@@ -2200,7 +2274,8 @@ input:focus-visible {
   }
 
   .home-main,
-  .home-aside {
+  .home-aside,
+  .search-panel {
     padding: 17px 15px;
     border-radius: 12px;
   }
@@ -2358,10 +2433,6 @@ input:focus-visible {
 
   .search-empty > div {
     flex-basis: calc(100% - 40px);
-  }
-
-  .search-empty > a {
-    margin-left: 34px;
   }
 
   .article-page {

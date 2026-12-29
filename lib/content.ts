@@ -1,3 +1,5 @@
+import { matchArticles } from "@/lib/article-search";
+
 export type Category = {
   slug: string;
   name: string;
@@ -29,11 +31,18 @@ export type Article = {
   favoriteCount?: number;
 };
 
+export type SearchHighlight = { start: number; end: number };
+
 export type SearchResult = {
   article: Article;
   matchType: "title" | "body";
+  titleHighlights: SearchHighlight[];
   snippet: string;
+  snippetHighlights: SearchHighlight[];
+  snippetKind: "body" | "summary";
 };
+
+export type ArticleSearch = { results: SearchResult[]; relaxed: boolean };
 
 export const categories: Category[] = [
   {
@@ -289,40 +298,8 @@ export const getArticleText = (article: Article) =>
       return "";
     }).join(" ");
 
-const makeSnippet = (text: string, query: string, index: number) => {
-  const start = Math.max(0, index - 42);
-  const end = Math.min(text.length, index + query.length + 96);
-  const prefix = start > 0 ? "…" : "";
-  const suffix = end < text.length ? "…" : "";
-  return `${prefix}${text.slice(start, end).trim()}${suffix}`;
-};
-
-export const searchArticles = (rawQuery: string): SearchResult[] => {
-  const query = rawQuery.trim();
-  if (!query) return [];
-
-  const needle = query.toLocaleLowerCase("zh-CN");
-  return publishedArticles()
-    .flatMap((article) => {
-      const titleIndex = article.title.toLocaleLowerCase("zh-CN").indexOf(needle);
-      const body = `${article.summary} ${getArticleText(article)}`;
-      const bodyIndex = body.toLocaleLowerCase("zh-CN").indexOf(needle);
-      if (titleIndex < 0 && bodyIndex < 0) return [];
-
-      const matchType: SearchResult["matchType"] = titleIndex >= 0 ? "title" : "body";
-      return [{
-        article,
-        matchType,
-        snippet: matchType === "title" || bodyIndex < 0
-          ? article.summary
-          : makeSnippet(body, query, bodyIndex),
-      }];
-    })
-    .sort((left, right) => {
-      if (left.matchType !== right.matchType) return left.matchType === "title" ? -1 : 1;
-      return right.article.publishedAt.localeCompare(left.article.publishedAt);
-    });
-};
+export const searchArticles = (query: string): ArticleSearch =>
+  matchArticles(publishedArticles().map((article) => ({ article, body: getArticleText(article) })), query);
 
 export const formatDate = (date: string) =>
   new Intl.DateTimeFormat("zh-CN", {

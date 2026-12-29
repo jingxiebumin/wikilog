@@ -1,19 +1,38 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
-import { ArrowUpRight, Search, SearchX } from "lucide-react";
-import { ArticleCard } from "@/components/article-card";
+import { ArrowUpRight, Clock3, Search, SearchX } from "lucide-react";
+import { Fragment } from "react";
 import { SearchForm } from "@/components/search-form";
-import { searchPublishedArticles } from "@/lib/public-content";
+import type { SearchHighlight } from "@/lib/content";
+import { listCategories, listPublishedArticlePage, searchPublishedArticles } from "@/lib/public-content";
+import { getArticleThumbnailPath } from "@/lib/public-presentation";
 
 export const metadata: Metadata = { title: "搜索" };
 export const dynamic = "force-dynamic";
 
 type SearchPageProps = { searchParams: Promise<{ q?: string | string[] }> };
 
+function HighlightedText({ text, ranges }: { text: string; ranges: SearchHighlight[] }) {
+  return <>
+    {ranges.map(({ start, end }, index) => (
+      <Fragment key={start}>
+        {text.slice(ranges[index - 1]?.end ?? 0, start)}
+        <mark>{text.slice(start, end)}</mark>
+      </Fragment>
+    ))}
+    {text.slice(ranges.at(-1)?.end ?? 0)}
+  </>;
+}
+
 export default async function SearchPage({ searchParams }: SearchPageProps) {
   const params = await searchParams;
-  const query = Array.isArray(params.q) ? params.q[0] ?? "" : params.q ?? "";
-  const results = await searchPublishedArticles(query);
+  const query = (Array.isArray(params.q) ? params.q[0] ?? "" : params.q ?? "").trim();
+  const { results, relaxed } = await searchPublishedArticles(query);
+  const [categories, latest] = await Promise.all([
+    results.length ? listCategories() : [],
+    query && !results.length ? listPublishedArticlePage("all", 4).then(({ articles }) => articles) : [],
+  ]);
 
   return (
     <div className="page search-page">
@@ -22,39 +41,79 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
         <h1>搜索文章</h1>
         <p>在标题与正文中查找相关记录。</p>
       </div>
-      <div className="search-main-form"><SearchForm id="results-search" query={query} /></div>
-      {query.trim() ? (
-        <section aria-live="polite" aria-labelledby="search-results-heading">
+      <div className="search-main-form"><SearchForm id="results-search" /></div>
+      <section aria-live="polite" aria-labelledby={query ? "search-results-heading" : undefined} className="search-panel">
+        {query ? <>
           <div className="section-heading search-results-heading">
             <div>
               <p className="section-index">检索结果</p>
-              <h2 id="search-results-heading">“{query.trim()}”</h2>
+              <h2 id="search-results-heading">“{query}”</h2>
             </div>
             <span className="result-count">{results.length} 篇</span>
           </div>
+          {relaxed ? <p className="search-relaxed">没有文章同时匹配全部关键词，已放宽为匹配任一关键词。</p> : null}
           {results.length ? (
-            <div className="article-grid listing-grid">{results.map(({ article, matchType, snippet }) => (
-              <div className="search-result" key={article.slug}>
-                <span className={`match-label ${matchType === "title" ? "match-title" : "match-body"}`}>
-                  {matchType === "title" ? "标题命中" : "正文命中"}
-                </span>
-                <ArticleCard article={article} summary={snippet} />
-              </div>
-            ))}</div>
-          ) : (
-            <div className="search-empty">
-              <SearchX aria-hidden="true" size={23} />
-              <div><h3>没有找到匹配文章</h3><p>试试缩短关键词，或换一个相关术语。</p></div>
-              <Link href="/categories">浏览主题 <ArrowUpRight aria-hidden="true" size={15} /></Link>
+            <div className="public-article-list search-result-list">
+              {results.map(({ article, matchType, snippet, snippetKind, titleHighlights, snippetHighlights }) => {
+                const category = categories.find(({ slug }) => slug === article.category);
+                const thumbnail = getArticleThumbnailPath(article);
+                const href = `/articles/${article.slug}`;
+                return (
+                  <article className="public-article-row" key={article.slug}>
+                    <div className="public-article-row-copy">
+                      <div className="article-card-meta search-result-meta">
+                        <span className={`category-label tone-${category?.tone ?? "blue"}`}>{category?.name ?? "未分类"}</span>
+                        <time dateTime={article.publishedAt}>{article.publishedAt.replaceAll("-", ".")}</time>
+                        <span className={`match-label match-${matchType}`}>{matchType === "title" ? "标题命中" : "正文命中"}</span>
+                      </div>
+                      <h3><Link href={href} rel="noreferrer" target="_blank"><HighlightedText text={article.title} ranges={titleHighlights} /></Link></h3>
+                      <p className="search-result-snippet">
+                        <span className="search-snippet-label">{snippetKind === "body" ? "正文片段" : "文章简介"}</span>
+                        <HighlightedText text={snippet} ranges={snippetHighlights} />
+                      </p>
+                      <div className="public-article-row-meta">
+                        <span><Clock3 aria-hidden="true" size={13} />{article.readMinutes} 分钟</span>
+                      </div>
+                    </div>
+                    {thumbnail ? (
+                      <Link aria-label={`阅读：${article.title}`} className="public-article-cover search-result-cover" href={href} rel="noreferrer" target="_blank">
+                        <Image alt="" height={64} src={thumbnail} unoptimized width={96} />
+                      </Link>
+                    ) : null}
+                  </article>
+                );
+              })}
             </div>
+          ) : (
+            <>
+              <div className="search-empty">
+                <SearchX aria-hidden="true" size={23} />
+                <div>
+                  <h3>没有找到匹配文章</h3>
+                  <p>试试缩短关键词，或换一个相关术语。</p>
+                  <div className="search-empty-actions">
+                    <Link href="/categories">浏览主题 <ArrowUpRight aria-hidden="true" size={15} /></Link>
+                    <Link href="/search">清空关键词</Link>
+                  </div>
+                </div>
+              </div>
+              {latest.length ? (
+                <section className="search-latest" aria-labelledby="search-latest-heading">
+                  <h3 id="search-latest-heading">最新文章</h3>
+                  <ul>
+                    {latest.map((article) => <li key={article.slug}><Link href={`/articles/${article.slug}`}>{article.title}</Link></li>)}
+                  </ul>
+                </section>
+              ) : null}
+            </>
           )}
-        </section>
-      ) : (
-        <div className="search-prompt">
-          <span><Search aria-hidden="true" size={18} /></span>
-          <p>输入关键词开始检索</p>
-        </div>
-      )}
+        </> : (
+          <div className="search-prompt">
+            <span><Search aria-hidden="true" size={18} /></span>
+            <p>输入关键词开始检索</p>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

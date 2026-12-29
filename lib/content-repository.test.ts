@@ -201,14 +201,64 @@ describe("PostgreSQL public content repository", () => {
       publishedAt: "2026-10-01",
     });
 
-    const chineseResults = await searchPublishedArticlesFromDatabase("中文连续词");
-    const englishResults = await searchPublishedArticlesFromDatabase("pOsTgReSqL");
+    const { results: chineseResults } = await searchPublishedArticlesFromDatabase("中文连续词");
+    const { results: englishResults } = await searchPublishedArticlesFromDatabase("pOsTgReSqL");
 
     expect(chineseResults.map(({ matchType }) => matchType)).toEqual(["title", "body"]);
     expect(chineseResults[1].snippet).toContain("中文连续词");
     expect(englishResults.map(({ article }) => article.slug)).toEqual(["title-match", "body-match"]);
-    expect(await searchPublishedArticlesFromDatabase("  ")).toEqual([]);
-    expect(await searchPublishedArticlesFromDatabase("不存在的词")).toEqual([]);
+    expect((await searchPublishedArticlesFromDatabase("  ")).results).toEqual([]);
+    expect((await searchPublishedArticlesFromDatabase("不存在的词")).results).toEqual([]);
+  });
+
+  it("matches ASCII words at letter and digit boundaries while keeping Chinese neighbors and literal symbols", async () => {
+    await createArticle({ slug: "embedded", title: "retainer await containers AI2 2AI", contentText: "Rediscover NextXjs C--" });
+    await createArticle({ slug: "words", title: "AI周报", contentText: "AI 编程 Redis缓存 Next.js C++" });
+
+    for (const query of ["ai", "redis", "缓存", "next.JS", "c++"]) {
+      const { results } = await searchPublishedArticlesFromDatabase(query);
+      expect(results.map(({ article }) => article.slug), query).toEqual(["words"]);
+    }
+  });
+
+  it("requires every search term across the title and body, regardless of order", async () => {
+    await createArticle({ slug: "split", title: "Redis部署", contentText: "缓存策略", publishedAt: "2026-10-01" });
+    await createArticle({ slug: "both-in-body", title: "服务配置", contentText: "缓存可由 Redis 提供", publishedAt: "2026-10-02" });
+    await createArticle({ slug: "one-term", title: "Redis入门", contentText: "基础用法", publishedAt: "2026-10-03" });
+
+    const { results } = await searchPublishedArticlesFromDatabase("缓存   Redis");
+    expect(results.map(({ article, matchType }) => [article.slug, matchType])).toEqual([["split", "title"], ["both-in-body", "body"]]);
+  });
+
+  it("reports relaxed matching when only individual search terms have results", async () => {
+    await createArticle({ slug: "redis", title: "Redis部署", contentText: "连接池", publishedAt: "2026-10-01" });
+    await createArticle({ slug: "cache", title: "读写策略", contentText: "缓存失效", publishedAt: "2026-10-03" });
+
+    await expect(searchPublishedArticlesFromDatabase("Redis 缓存")).resolves.toMatchObject({
+      relaxed: true,
+      results: [{ article: { slug: "redis" } }, { article: { slug: "cache" } }],
+    });
+  });
+
+  it("centers the excerpt on the earliest body hit even if the title also matches", async () => {
+    await createArticle({
+      slug: "index-context",
+      title: "Redis 说明",
+      contentText: `开头${"前".repeat(40)}HNSW${"后".repeat(40)}末尾 Redis`,
+    });
+    await createArticle({ slug: "title-only", title: "HNSW 入门", contentText: "向量索引的基本概念" });
+
+    const { results } = await searchPublishedArticlesFromDatabase("Redis HNSW");
+    expect(results).toMatchObject([{
+      matchType: "title",
+      snippet: `…${"前".repeat(40)}HNSW${"后".repeat(40)}…`,
+      snippetKind: "body",
+    }]);
+    const titleOnly = await searchPublishedArticlesFromDatabase("HNSW");
+    expect(titleOnly.results.find(({ article }) => article.slug === "title-only")).toMatchObject({
+      snippet: "文章摘要",
+      snippetKind: "summary",
+    });
   });
 
   it("omits soft-deleted tags from article metadata and tag reads", async () => {

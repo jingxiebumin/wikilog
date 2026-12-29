@@ -1,7 +1,8 @@
 import "server-only";
 import type { QueryResultRow } from "pg";
 import { pool } from "@/lib/db";
-import { getArticleText, type Article, type Category, type SearchResult } from "@/lib/content";
+import { matchArticles } from "@/lib/article-search";
+import type { Article, ArticleSearch, Category } from "@/lib/content";
 import { readStoredArticleContent } from "@/lib/articles/stored-content";
 
 type ArticleRow = QueryResultRow & {
@@ -196,39 +197,8 @@ export async function listTagArticlesFromDatabase(tagSlug: string): Promise<Arti
   return result.rows.map(mapArticle);
 }
 
-const makeSnippet = (text: string, query: string, index: number) => {
-  const start = Math.max(0, index - 42);
-  const end = Math.min(text.length, index + query.length + 96);
-  return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
-};
-
-export async function searchPublishedArticlesFromDatabase(rawQuery: string): Promise<SearchResult[]> {
-  const query = rawQuery.trim();
-  if (!query) return [];
-
-  const result = await getPool().query<ArticleRow & { title_match: boolean }>(`
-    ${publishedArticleSelect.replace("SELECT\n", "SELECT\n      (position(lower($1) in lower(v.title)) > 0) AS title_match,\n")}
-      AND (
-        position(lower($1) in lower(v.title)) > 0
-        OR position(lower($1) in lower(v.summary || ' ' || v.content_text)) > 0
-      )
-    ${groupByArticle.replace("GROUP BY a.id, v.id, c.id", "GROUP BY a.id, v.id, c.id")}
-  `, [query]);
-
-  return result.rows
-    .map((row) => {
-      const article = mapArticle(row);
-      const matchType = row.title_match ? "title" : "body";
-      const body = `${article.summary} ${getArticleText(article)}`;
-      const index = body.toLocaleLowerCase("zh-CN").indexOf(query.toLocaleLowerCase("zh-CN"));
-      return {
-        article,
-        matchType,
-        snippet: matchType === "title" || index < 0 ? article.summary : makeSnippet(body, query, index),
-      } satisfies SearchResult;
-    })
-    .sort((left, right) => {
-      if (left.matchType !== right.matchType) return left.matchType === "title" ? -1 : 1;
-      return right.article.publishedAt.localeCompare(left.article.publishedAt);
-    });
+export async function searchPublishedArticlesFromDatabase(query: string): Promise<ArticleSearch> {
+  if (!query.trim()) return { results: [], relaxed: false };
+  const result = await getPool().query<ArticleRow>(publishedArticleSelect + groupByArticle);
+  return matchArticles(result.rows.map((row) => ({ article: mapArticle(row), body: row.content_text })), query);
 }

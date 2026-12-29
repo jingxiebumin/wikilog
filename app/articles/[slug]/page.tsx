@@ -81,11 +81,11 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
         <div className="article-reading-layout max-w-[1200px] mx-auto px-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
           <aside className="article-aside sticky top-24 self-start space-y-4">
             {headings.length > 0 && (
-              <div className="article-aside-panel rounded-2xl border border-white/65 bg-white/75 p-5 backdrop-blur-xl">
+              <div className="article-aside-panel rounded-2xl p-5">
                 <ArticleToc headings={headings} />
               </div>
             )}
-            <section className="article-aside-panel rounded-2xl border border-white/65 bg-white/75 p-5 shadow-sm backdrop-blur-xl" aria-labelledby="article-recommendations-heading">
+            <section className="article-aside-panel rounded-2xl p-5" aria-labelledby="article-recommendations-heading">
               <h2 className="article-aside-panel-title" id="article-recommendations-heading">相关推荐</h2>
               <ul className="m-0 list-none p-0">
                 {recommendedArticles.map((item) => (
@@ -102,7 +102,7 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
               </ul>
             </section>
           </aside>
-          <div className="article-reading-card rounded-2xl border border-white/65 bg-white/75 p-8 shadow-sm backdrop-blur-xl md:p-10">
+          <div className="article-reading-card rounded-2xl p-8 md:p-10">
             {Array.isArray(bodyBlocks) ? <ArticleBody blocks={bodyBlocks} headings={headings} /> : <RichArticleBody document={bodyBlocks} headings={headings} />}
           </div>
         </div>
