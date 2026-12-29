@@ -178,7 +178,7 @@ type QaThinkingMode = "disabled" | "enabled";
 
 | 模块/签名 | 入参与出参 | 错误/事务要求 |
 | --- | --- | --- |
-| 当前公开查询：`lib/public-content.ts` 的 `listCategories`、`listTags`、`listPublishedArticlePage`、`getPublishedArticle`、`listArticlesForCategory`、`listArticlesForTag`、`searchPublishedArticles` | 对应页面提供分类、标签、首页分页、文章详情和搜索；无数据库时从 fixture 读取 | 公开文章查询只返回当前上架内容；列表使用 limit/offset 分页 |
+| 当前公开查询：`lib/public-content.ts` 的 `listCategories`、`listTags`、`listPublishedArticlePage`、`getPublishedArticle`、`listArticlesForTag`、`searchPublishedArticles` | 对应页面提供分类筛选、标签、首页分页、文章详情和搜索；无数据库时从 fixture 读取 | 公开文章查询只返回当前上架内容；列表使用 limit/offset 分页 |
 | 当前账号服务：`lib/auth/service.ts` | `registerReader`、`login`、`getCurrentSession`、`requireSession`、资料/邮箱/密码/头像操作及管理员读者管理 | 数据库配置和 AUTH_ENABLED 控制公开入口；服务端会话为身份依据。公开注册强制 reader |
 | 当前文章服务：`lib/articles/service.ts` | `adminCurrentArticleList`、`adminCurrentArticle`、`adminSaveCurrentArticle`、`adminChangeArticleVisibility` | 服务端校验管理员、输入、限速及图片归属。新建下架，上架/下架文章均可编辑；删除先下架，并拒绝删除仍被有效 Wiki 草稿或发布内容引用的文章 |
 | 当前收藏服务：`lib/favorites/service.ts` | `readerFavorites`、`readerHasFavorite`、`readerAddFavorite`、`readerRemoveFavorite` | reader/admin 只操作自己的收藏；数据库唯一约束处理重复请求。下架时隐藏收藏但保留关系 |

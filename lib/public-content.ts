@@ -3,7 +3,6 @@ import {
   categories,
   findPublishedArticle,
   getCategory,
-  getCategoryArticles,
   getTag,
   getTagArticles,
   publishedArticles,
@@ -16,7 +15,6 @@ import {
   findPublishedArticleFromDatabase,
   findTagFromDatabase,
   listCategoriesFromDatabase,
-  listCategoryArticlesFromDatabase,
   listPublishedArticlesFromDatabase,
   listPublishedArticlePageFromDatabase,
   listTagArticlesFromDatabase,
@@ -66,10 +64,6 @@ export async function listPublishedArticlePage(category: string, limit = 10, off
 
 export async function getPublishedArticle(slug: string) {
   return hasDatabase ? findPublishedArticleFromDatabase(slug) : findPublishedArticle(slug);
-}
-
-export async function listArticlesForCategory(slug: string) {
-  return hasDatabase ? listCategoryArticlesFromDatabase(slug) : getCategoryArticles(slug);
 }
 
 export async function listArticlesForTag(slug: string) {

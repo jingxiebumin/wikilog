@@ -181,14 +181,6 @@ export async function findPublishedArticleFromDatabase(slug: string): Promise<Ar
   return result.rows[0] ? mapArticle(result.rows[0]) : undefined;
 }
 
-export async function listCategoryArticlesFromDatabase(categorySlug: string): Promise<Article[]> {
-  const result = await getPool().query<ArticleRow>(
-    publishedArticleSelect + " AND c.slug = $1\n" + groupByArticle,
-    [categorySlug],
-  );
-  return result.rows.map(mapArticle);
-}
-
 export async function listTagArticlesFromDatabase(tagSlug: string): Promise<Article[]> {
   const result = await getPool().query<ArticleRow>(
     publishedArticleSelect + " AND t.slug = $1\n" + groupByArticle,

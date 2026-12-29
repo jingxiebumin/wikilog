@@ -272,9 +272,6 @@ export const findPublishedArticle = (slug: string) =>
 
 export const getCategory = (slug: string) => categories.find((category) => category.slug === slug);
 
-export const getCategoryArticles = (slug: string) =>
-  publishedArticles().filter((article) => article.category === slug);
-
 export const getTag = (slug: string) => tagCatalog.find((tag) => tag.slug === slug);
 
 export const getTagArticles = (slug: string) =>

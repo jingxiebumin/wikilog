@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { Bookmark, Clock3 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Bookmark, BookOpenText, Clock3 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "@/components/toast";
 import type { Article, Category } from "@/lib/content";
@@ -14,53 +15,43 @@ type ArticlePage = { articles: Article[]; totalCount: number; hasMore: boolean }
 
 const uniqueArticles = (articles: Article[]) => Array.from(new Map(articles.map((article) => [article.slug, article])).values());
 
-export function PublicArticleList({ initialPage, categories, tags }: { initialPage: ArticlePage; categories: Category[]; tags: Array<{ slug: string; name: string }> }) {
-  const [selectedCategory, setSelectedCategory] = useState("all");
+export function PublicArticleList({ selectedCategory, initialPage, categories, tags }: { selectedCategory: string; initialPage: ArticlePage; categories: Category[]; tags: Array<{ slug: string; name: string }> }) {
+  const router = useRouter();
   const [articles, setArticles] = useState(() => uniqueArticles(initialPage.articles));
+  const [totalCount, setTotalCount] = useState(initialPage.totalCount);
   const [hasMore, setHasMore] = useState(initialPage.hasMore);
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const sentinel = useRef<HTMLDivElement>(null);
   const pending = useRef(false);
-  const requestId = useRef(0);
-
-  const loadPage = useCallback(async (category: string, offset: number, replace: boolean) => {
-    if (!replace && pending.current) return;
+  const loadPage = useCallback(async (category: string, offset: number) => {
+    if (pending.current) return;
     pending.current = true;
     setLoading(true);
-    const id = ++requestId.current;
     try {
       const response = await fetch(`/api/articles?category=${encodeURIComponent(category)}&limit=${PAGE_SIZE}&offset=${offset}`, {
         headers: { Accept: "application/json" },
       });
       const result = await response.json() as ArticlePage & { error?: string };
       if (!response.ok) throw new Error(result.error ?? "文章暂时无法加载。");
-      if (id !== requestId.current) return;
       setLoadFailed(false);
-      setArticles((current) => {
-        const next = replace ? result.articles : [...current, ...result.articles];
-        return Array.from(new Map(next.map((article) => [article.slug, article])).values());
-      });
+      setTotalCount(result.totalCount);
+      setArticles((current) => uniqueArticles([...current, ...result.articles]));
       setHasMore(result.hasMore);
     } catch (caught) {
-      if (id === requestId.current) {
-        setLoadFailed(true);
-        toast.error(caught instanceof Error ? caught.message : "文章暂时无法加载。");
-      }
+      setLoadFailed(true);
+      toast.error(caught instanceof Error ? caught.message : "文章暂时无法加载。");
     } finally {
-      if (id === requestId.current) {
-        pending.current = false;
-        setLoading(false);
-      }
+      pending.current = false;
+      setLoading(false);
     }
   }, []);
 
   function selectCategory(category: string) {
-    setSelectedCategory(category);
-    pending.current = false;
-    setArticles([]);
-    setHasMore(false);
-    void loadPage(category, 0, true);
+    const url = new URL(window.location.href);
+    if (category === "all") url.searchParams.delete("category");
+    else url.searchParams.set("category", category);
+    router.push(url.pathname + url.search + url.hash, { scroll: false });
   }
 
   useEffect(() => {
@@ -68,7 +59,7 @@ export function PublicArticleList({ initialPage, categories, tags }: { initialPa
     if (!element || !hasMore) return;
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return;
-      void loadPage(selectedCategory, articles.length, false);
+      void loadPage(selectedCategory, articles.length);
     }, { rootMargin: "0px 0px 320px" });
     observer.observe(element);
     return () => observer.disconnect();
@@ -76,6 +67,10 @@ export function PublicArticleList({ initialPage, categories, tags }: { initialPa
 
   return (
     <>
+      <div className="section-heading">
+        <div><p className="section-index text-xs font-medium tracking-wide text-zinc-600">01 / 文章</p><h2 id="latest-heading">{categories.find((category) => category.slug === selectedCategory)?.name ?? "全部文章"}</h2></div>
+        <span className="result-count">{totalCount} 篇</span>
+      </div>
       <div aria-label="文章分类" className="article-category-tabs" role="group">
         <button aria-pressed={selectedCategory === "all"} className={`article-category-tab ${selectedCategory === "all" ? "bg-[#1B4332] text-[#ECFDF5] border-[#1B4332]" : "bg-white/60 text-zinc-700 border-zinc-200/80 hover:bg-white"}`} onClick={() => selectCategory("all")} type="button">全部</button>
         {categories.map((category) => (
@@ -118,8 +113,13 @@ export function PublicArticleList({ initialPage, categories, tags }: { initialPa
             );
           })}
         </div>
+      ) : selectedCategory === "all" && !loading ? (
+        <div className="home-empty-state">
+          <span className="home-empty-icon"><BookOpenText aria-hidden="true" size={19} strokeWidth={1.7} /></span>
+          <div><h3>还没有已发布的文章</h3><p>目前数据库中没有公开文章。添加并发布文章后，内容会显示在这里。</p></div>
+        </div>
       ) : <p className="form-help">{loading ? "正在加载文章…" : "该分类暂时没有已发布文章。"}</p>}
-      {loadFailed ? <button className="button-secondary article-list-retry" onClick={() => void loadPage(selectedCategory, articles.length, articles.length === 0)} type="button">重试</button> : null}
+      {loadFailed ? <button className="button-secondary article-list-retry" onClick={() => void loadPage(selectedCategory, articles.length)} type="button">重试</button> : null}
       <div aria-hidden="true" className="article-list-sentinel" ref={sentinel} />
       {hasMore && loading ? <p className="article-list-loading" role="status">正在加载更多文章…</p> : null}
     </>

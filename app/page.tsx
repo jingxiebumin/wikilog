@@ -1,16 +1,23 @@
 import Link from "next/link";
-import { ArrowUpRight, BookOpenText } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { PublicArticleList } from "@/components/public-article-list";
 import { listCategories, listPublishedArticlePage, listTags } from "@/lib/public-content";
 
 export const dynamic = "force-dynamic";
 
-export default async function HomePage() {
-  const [page, categories, tags] = await Promise.all([
-    listPublishedArticlePage("all", 10, 0),
+type HomePageProps = { searchParams?: Promise<{ category?: string | string[] }> };
+
+export default async function HomePage({ searchParams }: HomePageProps) {
+  const params = await searchParams;
+  const [categories, tags] = await Promise.all([
     listCategories(),
     listTags(),
   ]);
+  const requestedCategory = typeof params?.category === "string" ? params.category : "all";
+  const selectedCategory = categories.some((category) => category.slug === requestedCategory)
+    ? requestedCategory
+    : "all";
+  const page = await listPublishedArticlePage(selectedCategory, 10, 0);
 
   return (
     <div className="page home-page">
@@ -24,32 +31,19 @@ export default async function HomePage() {
 
       <div className="home-layout">
         <section className="home-main" aria-labelledby="latest-heading">
-          <div className="section-heading">
-            <div><p className="section-index text-xs font-medium tracking-wide text-zinc-600">01 / 文章</p><h2 id="latest-heading">全部文章</h2></div>
-            <span className="result-count">{String(page.totalCount).padStart(2, "0")} 篇</span>
-          </div>
-          {page.totalCount ? <PublicArticleList initialPage={{ ...page, hasMore: page.articles.length < page.totalCount }} categories={categories} tags={tags} /> : (
-            <div className="home-empty-state">
-              <span className="home-empty-icon"><BookOpenText aria-hidden="true" size={19} strokeWidth={1.7} /></span>
-              <div>
-                <h3>还没有已发布的文章</h3>
-                <p>目前数据库中没有公开文章。添加并发布文章后，内容会显示在这里。</p>
-              </div>
-            </div>
-          )}
+          <PublicArticleList key={selectedCategory} selectedCategory={selectedCategory} initialPage={{ ...page, hasMore: page.articles.length < page.totalCount }} categories={categories} tags={tags} />
         </section>
 
         <aside className="home-aside">
           <section className="aside-section" aria-labelledby="topics-heading">
             <div className="aside-heading">
-              <span className="section-index text-xs font-medium tracking-wide text-zinc-600">02 / 主题</span>
-              <Link aria-label="查看全部分类" href="/categories" title="查看全部分类"><ArrowUpRight size={16} /></Link>
+              <span className="section-index text-xs font-medium tracking-wide text-zinc-600">02 / 分类</span>
             </div>
-            <h2 id="topics-heading">从这里开始</h2>
+            <h2 id="topics-heading">分类 · 从这里开始</h2>
             <div className="topic-list">
               {categories.map((category, index) => {
                 return (
-                  <Link className="topic-row group" href={`/categories/${category.slug}`} key={category.slug}>
+                  <Link className="topic-row group" href={"/?category=" + encodeURIComponent(category.slug)} key={category.slug}>
                     <span className={`topic-number tone-${category.tone} bg-emerald-900/10 text-[#1B4332]`}>{String(index + 1).padStart(2, "0")}</span>
                     <span className="topic-name">{category.name}</span>
                     <ArrowUpRight aria-hidden="true" className="topic-arrow ml-auto text-zinc-400 group-hover:text-[#1B4332] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" size={15} />

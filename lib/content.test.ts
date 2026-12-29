@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   findPublishedArticle,
-  getCategoryArticles,
   publishedArticles,
   searchArticles,
 } from "./content";
@@ -10,7 +9,6 @@ describe("public content queries", () => {
   it("never returns drafts from public article reads", () => {
     expect(publishedArticles().some((article) => article.slug === "unpublished-preview")).toBe(false);
     expect(findPublishedArticle("unpublished-preview")).toBeUndefined();
-    expect(getCategoryArticles("engineering").some((article) => article.status !== "published")).toBe(false);
     expect(searchArticles("内部草稿").results).toEqual([]);
   });
 
