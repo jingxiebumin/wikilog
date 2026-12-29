@@ -1583,7 +1583,6 @@ input:focus-visible {
 }
 
 .search-main-form {
-  max-width: 650px;
   margin-bottom: 37px;
 }
 
@@ -1710,11 +1709,15 @@ input:focus-visible {
   font-size: 11px;
 }
 
+.search-examples {
+  margin-top: 8px;
+}
+
 .search-empty-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 20px;
 }
 
 .search-empty-actions > a {
@@ -1748,28 +1751,6 @@ input:focus-visible {
   padding-inline-start: 18px;
   line-height: 1.8;
   list-style: disc;
-}
-
-.search-prompt {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  color: #87918a;
-  font-size: 12px;
-}
-
-.search-prompt > span {
-  display: grid;
-  width: 35px;
-  height: 35px;
-  place-items: center;
-  color: var(--green);
-  background: var(--green-soft);
-  border-radius: 3px;
-}
-
-.search-prompt p {
-  margin: 0;
 }
 
 .article-page {
