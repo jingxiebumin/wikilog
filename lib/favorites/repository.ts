@@ -1,16 +1,16 @@
 import "server-only";
 import { pool } from "@/lib/db";
-import type { Article } from "@/lib/content";
+import type { Article, ArticleCategory } from "@/lib/content";
 
 const database = () => {
   if (!pool) throw new Error("Database is unavailable.");
   return pool;
 };
 
-export async function listFavoritesForUser(userId: string): Promise<Article[]> {
-  const result = await database().query<Article>(`
+export async function listFavoritesForUser(userId: string) {
+  const result = await database().query<Article & { categoryDetails: ArticleCategory }>(`
     SELECT a.slug, v.title, v.summary, v.published_at::text AS "publishedAt", v.updated_at AS "updatedAt",
-      v.status, c.slug AS category,
+      v.status, c.slug AS category, json_build_object('name', c.name, 'tone', c.tone) AS "categoryDetails",
       COALESCE(array_agg(DISTINCT t.slug) FILTER (WHERE t.slug IS NOT NULL), ARRAY[]::text[]) AS tags,
       v.read_minutes AS "readMinutes", v.cover, v.content AS body
     FROM favorites f

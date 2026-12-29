@@ -114,7 +114,7 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
             <div><p className="section-index">继续阅读 / {category?.name}</p><h2 id="related-heading">相关记录</h2></div>
             <Link className="inline-flex items-center gap-1 text-zinc-600 transition-colors hover:text-[#1B4332]" href={"/?category=" + encodeURIComponent(article.category)} rel="noopener noreferrer" target="_blank">查看分类 <ArrowUpRight aria-hidden="true" size={15} /></Link>
           </div>
-          <div className="article-grid">{relatedArticles.map((item) => <ArticleCard article={item} key={item.slug} variant="compact" />)}</div>
+          <div className="article-grid">{relatedArticles.map((item) => <ArticleCard article={item} category={category ?? null} key={item.slug} variant="compact" />)}</div>
         </section>
       )}
     </div>

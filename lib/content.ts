@@ -7,6 +7,8 @@ export type Category = {
   tone: "coral" | "green" | "blue";
 };
 
+export type ArticleCategory = Pick<Category, "name" | "tone">;
+
 export type ArticleBlock =
   | { type: "paragraph"; text: string }
   | { type: "heading"; text: string; level?: 2 | 3 }

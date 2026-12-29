@@ -67,7 +67,11 @@ export async function getPublishedArticle(slug: string) {
 }
 
 export async function listArticlesForTag(slug: string) {
-  return hasDatabase ? listTagArticlesFromDatabase(slug) : getTagArticles(slug);
+  if (hasDatabase) return listTagArticlesFromDatabase(slug);
+  return getTagArticles(slug).map((article) => ({
+    ...article,
+    categoryDetails: getCategory(article.category) ?? null,
+  }));
 }
 
 export async function searchPublishedArticles(query: string) {

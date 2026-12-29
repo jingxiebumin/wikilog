@@ -30,7 +30,7 @@ export default async function TagPage({ params }: TagPageProps) {
         <p>围绕「{tag.name}」的文章记录。</p>
       </div>
       {tagArticles.length ? (
-        <div className="article-grid listing-grid">{tagArticles.map((article) => <ArticleCard article={article} key={article.slug} />)}</div>
+        <div className="article-grid listing-grid">{tagArticles.map((article) => <ArticleCard article={article} category={article.categoryDetails} key={article.slug} />)}</div>
       ) : (
         <EmptyState title="这个标签还没有文章" message="新的记录整理好后，会出现在这里。" backHref="/tags" backLabel="返回标签" />
       )}

@@ -2,7 +2,7 @@ import "server-only";
 import type { QueryResultRow } from "pg";
 import { pool } from "@/lib/db";
 import { matchArticles } from "@/lib/article-search";
-import type { Article, ArticleSearch, Category } from "@/lib/content";
+import type { Article, ArticleCategory, ArticleSearch, Category } from "@/lib/content";
 import { readStoredArticleContent } from "@/lib/articles/stored-content";
 
 type ArticleRow = QueryResultRow & {
@@ -22,7 +22,7 @@ type ArticleRow = QueryResultRow & {
   favorite_count: number;
 };
 
-const articleSelect = (versionJoin: string, versionFilter: string) => `
+const articleSelect = (versionJoin: string, versionFilter: string, additionalColumns = "") => `
   SELECT
     a.id AS article_id,
     a.slug,
@@ -37,7 +37,7 @@ const articleSelect = (versionJoin: string, versionFilter: string) => `
     v.cover,
     v.content,
     v.content_text,
-    COUNT(DISTINCT f.id) FILTER (WHERE f.del_flag = false) AS favorite_count
+    COUNT(DISTINCT f.id) FILTER (WHERE f.del_flag = false) AS favorite_count${additionalColumns}
   FROM articles a
   JOIN article_versions v
     ON ${versionJoin}
@@ -54,10 +54,12 @@ const articleSelect = (versionJoin: string, versionFilter: string) => `
     AND a.deleted_at IS NULL
 `;
 
-const publishedArticleSelect = articleSelect(
+const selectPublishedArticles = (additionalColumns?: string) => articleSelect(
   "v.id = a.current_published_version_id AND v.article_id = a.id",
   "v.status = 'published'",
+  additionalColumns,
 );
+const publishedArticleSelect = selectPublishedArticles();
 
 const groupByArticle = `
   GROUP BY a.id, v.id, c.id
@@ -181,12 +183,15 @@ export async function findPublishedArticleFromDatabase(slug: string): Promise<Ar
   return result.rows[0] ? mapArticle(result.rows[0]) : undefined;
 }
 
-export async function listTagArticlesFromDatabase(tagSlug: string): Promise<Article[]> {
-  const result = await getPool().query<ArticleRow>(
-    publishedArticleSelect + " AND t.slug = $1\n" + groupByArticle,
+export async function listTagArticlesFromDatabase(tagSlug: string) {
+  const result = await getPool().query<ArticleRow & { category_name: string; category_tone: ArticleCategory["tone"] }>(
+    selectPublishedArticles(", c.name AS category_name, c.tone AS category_tone") + " AND t.slug = $1\n" + groupByArticle,
     [tagSlug],
   );
-  return result.rows.map(mapArticle);
+  return result.rows.map((row) => ({
+    ...mapArticle(row),
+    categoryDetails: { name: row.category_name, tone: row.category_tone },
+  }));
 }
 
 export async function searchPublishedArticlesFromDatabase(query: string): Promise<ArticleSearch> {

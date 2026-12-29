@@ -1,11 +1,15 @@
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowUpRight, Clock3 } from "lucide-react";
-import { getCategory, type Article } from "@/lib/content";
+import type { Article, ArticleCategory } from "@/lib/content";
 import { getArticleThumbnailPath } from "@/lib/public-presentation";
 
-export function ArticleCard({ article, summary, variant = "default" }: { article: Article; summary?: string; variant?: "default" | "compact" }) {
-  const category = getCategory(article.category);
+export function ArticleCard({ article, category, summary, variant = "default" }: {
+  article: Article;
+  category: ArticleCategory | null;
+  summary?: string;
+  variant?: "default" | "compact";
+}) {
   const compact = variant === "compact";
   const thumbnail = getArticleThumbnailPath(article);
 

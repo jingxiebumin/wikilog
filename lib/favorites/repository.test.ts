@@ -46,6 +46,15 @@ describe("favorite repository", () => {
     await database.close();
   });
 
+  it("returns the database category name and tone with favorites", async () => {
+    await database.query("UPDATE categories SET slug = 'backend', name = '后端', tone = 'green' WHERE slug = 'engineering'");
+    await addFavorite(readerId, "favorite-me");
+
+    await expect(listFavoritesForUser(readerId)).resolves.toMatchObject([
+      { slug: "favorite-me", category: "backend", categoryDetails: { name: "后端", tone: "green" } },
+    ]);
+  });
+
   it("adds a favorite idempotently, hides it while unavailable, and restores it with its original time", async () => {
     expect(await addFavorite(readerId, "favorite-me")).toBe(true);
     const firstTimestamp = await database.query<{ created_at: string }>("SELECT created_at::text FROM favorites WHERE user_id = $1", [readerId]);

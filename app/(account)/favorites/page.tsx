@@ -24,7 +24,7 @@ export default async function FavoritesPage() {
         <h1>收藏文章</h1>
         <p>只显示目前公开的文章。</p>
       </div>
-      {favorites.length ? <div className="article-grid">{favorites.map((article) => <ArticleCard article={article} key={article.slug} />)}</div> : (
+      {favorites.length ? <div className="article-grid">{favorites.map((article) => <ArticleCard article={article} category={article.categoryDetails} key={article.slug} />)}</div> : (
         <GlassCard className="min-h-[220px] flex items-center p-8" variant="public">
           <div className="favorites-empty"><Bookmark aria-hidden="true" size={20} /><div><h2>还没有收藏</h2><p>阅读文章时可以将它加入收藏。</p></div><Link href="/">浏览文章 <ArrowUpRight aria-hidden="true" size={14} /></Link></div>
         </GlassCard>

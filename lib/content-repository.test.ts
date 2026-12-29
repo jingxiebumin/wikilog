@@ -277,4 +277,17 @@ describe("PostgreSQL public content repository", () => {
     expect(found?.tags).toEqual(["visible"]);
     expect(byTag).toEqual([]);
   });
+
+  it("returns the database category name and tone with tagged articles", async () => {
+    const article = await createArticle({ slug: "tagged", title: "带标签的文章", contentText: "公开正文" });
+    await database.query("UPDATE categories SET slug = 'frontend', name = '前端', tone = 'coral' WHERE slug = 'engineering'");
+    await database.query(
+      "INSERT INTO article_version_tags (article_version_id, tag_id) VALUES ($1, '00000000-0000-0000-0000-000000000011')",
+      [article.versionId],
+    );
+
+    await expect(listTagArticlesFromDatabase("visible")).resolves.toMatchObject([
+      { slug: "tagged", category: "frontend", categoryDetails: { name: "前端", tone: "coral" } },
+    ]);
+  });
 });
