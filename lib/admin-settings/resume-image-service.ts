@@ -25,6 +25,11 @@ export async function getAdminResumeImageView(session: Session): Promise<ResumeI
   return image ? viewFor(image) : null;
 }
 
+export async function getPublicResumeImageView(): Promise<ResumeImageView | null> {
+  const image = await repository.findResumeImage();
+  return image ? viewFor(image) : null;
+}
+
 export async function saveAdminResumeImage(
   session: Session,
   input: { bytes: Uint8Array; contentType: string },

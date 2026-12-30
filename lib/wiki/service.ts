@@ -63,6 +63,7 @@ export function createWikiService(wikiRepository: WikiRepository = repository) {
 const wikiService = createWikiService();
 
 export const listPublishedWikiPages = wikiService.listPublishedPages;
+export const countPublishedWikiPages = () => repository.countPublishedWikiPages();
 export const getPublishedWikiPage = wikiService.getPublishedPage;
 export const searchPublishedWikiPages = wikiService.searchPublishedPages;
 export const listAdminWikiPages = wikiService.listAdminPages;

@@ -185,6 +185,17 @@ export async function listPublishedWikiPages(): Promise<PublishedWikiPage[]> {
   return pages.filter((page): page is PublishedWikiPage => page !== undefined);
 }
 
+export async function countPublishedWikiPages(): Promise<number> {
+  const result = await database().query<{ count: number }>(`
+    SELECT COUNT(*)::int AS count
+    FROM wiki_pages page
+    JOIN wiki_page_versions page_version ON page_version.id = page.current_published_version_id
+      AND page_version.page_id = page.id AND page_version.status = 'published' AND page_version.del_flag = false
+    WHERE page.state = 'active' AND page.del_flag = false AND ${validPublishedSource("page_version")}
+  `);
+  return result.rows[0]?.count ?? 0;
+}
+
 export async function findPublishedWikiPage(slug: string): Promise<PublishedWikiPage | undefined> {
   return publicPageBySlug(slug);
 }

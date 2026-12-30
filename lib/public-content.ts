@@ -11,6 +11,8 @@ import {
 } from "@/lib/content";
 import { hasDatabase } from "@/lib/db";
 import {
+  countPublishedArticlesFromDatabase,
+  countPublishedTagsFromDatabase,
   findCategoryFromDatabase,
   findPublishedArticleFromDatabase,
   findTagFromDatabase,
@@ -47,6 +49,14 @@ export async function getTagBySlug(slug: string) {
 export async function listPublishedArticles() {
   const articles = hasDatabase ? await listPublishedArticlesFromDatabase() : publishedArticles();
   return uniqueArticles(articles);
+}
+
+export async function countPublishedArticles() {
+  return hasDatabase ? countPublishedArticlesFromDatabase() : uniqueArticles(publishedArticles()).length;
+}
+
+export async function countPublishedTags() {
+  return hasDatabase ? countPublishedTagsFromDatabase() : tagCatalog.filter((tag) => getTagArticles(tag.slug).length > 0).length;
 }
 
 export async function listPublishedArticlePage(category: string, limit = 10, offset = 0) {

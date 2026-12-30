@@ -146,6 +146,35 @@ export async function listPublishedArticlesFromDatabase(): Promise<Article[]> {
   return result.rows.map(mapArticle);
 }
 
+export async function countPublishedArticlesFromDatabase(): Promise<number> {
+  const result = await getPool().query<{ count: number }>(`
+    SELECT COUNT(*)::int AS count
+    FROM articles a
+    JOIN article_versions v ON v.id = a.current_published_version_id
+      AND v.article_id = a.id AND v.status = 'published' AND v.del_flag = false
+    JOIN categories c ON c.id = a.category_id AND c.del_flag = false
+    WHERE a.del_flag = false AND a.archived_at IS NULL AND a.deleted_at IS NULL
+  `);
+  return result.rows[0]?.count ?? 0;
+}
+
+export async function countPublishedTagsFromDatabase(): Promise<number> {
+  const result = await getPool().query<{ count: number }>(`
+    SELECT COUNT(DISTINCT t.id)::int AS count
+    FROM tags t
+    JOIN article_version_tags avt ON avt.tag_id = t.id AND avt.del_flag = false
+    JOIN article_versions v ON v.id = avt.article_version_id AND v.del_flag = false
+    JOIN articles a ON a.id = v.article_id
+    WHERE t.del_flag = false
+      AND v.status = 'published'
+      AND a.current_published_version_id = v.id
+      AND a.del_flag = false
+      AND a.archived_at IS NULL
+      AND a.deleted_at IS NULL
+  `);
+  return result.rows[0]?.count ?? 0;
+}
+
 export async function listPublishedArticlePageFromDatabase(
   categorySlug: string,
   requestedLimit = 10,
