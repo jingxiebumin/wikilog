@@ -16,8 +16,8 @@ const settings = {
   apiKeyConfigured: true, modelAllowlistValid: true, dataPolicyVerified: false, databaseAvailable: true,
   available: false, disabledReason: "DeepSeek 数据政策尚未核验。",
 };
-const show = (overrides = {}) => render(createElement(AdminSettingsManager, {
-  initialTaxonomy: { categories: [], tags: [] }, initialQaSettings: { ...settings, ...overrides },
+const show = (overrides = {}, initialResumeImage: { src: string; updatedAt: string } | null = null) => render(createElement(AdminSettingsManager, {
+  initialTaxonomy: { categories: [], tags: [] }, initialQaSettings: { ...settings, ...overrides }, initialResumeImage,
 }));
 const rowValue = (name: string) => screen.getByText(name, { selector: "dt" }).parentElement?.querySelector("dd")?.textContent;
 
@@ -114,5 +114,48 @@ describe("系统设置基本设置", () => {
     fireEvent.click(screen.getByRole("tab", { name: "基本设置" }));
     expect((screen.getByRole("checkbox", { name: "默认思考模式" }) as HTMLInputElement).checked).toBe(false);
     expect((screen.getByRole("checkbox", { name: "AI 诊断日志" }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("在基本设置中上传简历图片后展示预览、更新时间和替换删除操作", async () => {
+    const image = { src: "/api/article-images/resume-1798596000000-a1b2c3d4.png", updatedAt: "2026-12-30T08:00:00.000Z" };
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ image }));
+    vi.stubGlobal("fetch", fetchMock);
+    show();
+
+    expect(screen.getByRole("heading", { name: "简历图片" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "上传简历图片" })).toBeTruthy();
+    expect(screen.queryByAltText("当前简历图片")).toBeNull();
+    fireEvent.change(screen.getByLabelText("选择简历图片文件"), {
+      target: { files: [new File([new Uint8Array([137, 80, 78, 71])], "private-resume.png", { type: "image/png" })] },
+    });
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("简历图片已上传。"));
+    expect(fetchMock).toHaveBeenCalledWith("/api/admin/resume-image", expect.objectContaining({ method: "POST", body: expect.any(FormData) }));
+    expect(screen.getByAltText("当前简历图片").getAttribute("src")).toContain(image.src);
+    expect(screen.getByText(/更新时间/).querySelector("time")?.getAttribute("dateTime")).toBe(image.updatedAt);
+    expect(screen.getByRole("button", { name: "替换" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "删除" })).toBeTruthy();
+  });
+
+  it("替换失败时保留旧预览，确认删除后回到未上传状态", async () => {
+    const image = { src: "/api/article-images/resume-1798596000000-a1b2c3d4.png", updatedAt: "2026-12-30T08:00:00.000Z" };
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: "简历图片上传失败。" }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ image: null }));
+    vi.stubGlobal("fetch", fetchMock);
+    show({}, image);
+
+    fireEvent.change(screen.getByLabelText("选择简历图片文件"), {
+      target: { files: [new File([new Uint8Array([137, 80, 78, 71])], "replacement.png", { type: "image/png" })] },
+    });
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("简历图片上传失败。"));
+    expect(screen.getByAltText("当前简历图片").getAttribute("src")).toContain(image.src);
+
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认删除" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("简历图片已删除。"));
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/admin/resume-image", expect.objectContaining({ method: "DELETE" }));
+    expect(screen.queryByAltText("当前简历图片")).toBeNull();
+    expect(screen.getByRole("button", { name: "上传简历图片" })).toBeTruthy();
   });
 });

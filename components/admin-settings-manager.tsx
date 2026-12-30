@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import Image from "next/image";
+import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { Tabs } from "@/components/ui/Tabs";
 import { FORM_CONTROL_CLASS, FORM_LABEL_CLASS } from "@/components/ui/FormControls";
@@ -14,6 +15,10 @@ type TaxonomyType = "category" | "tag";
 type SettingsTab = "basic" | "qa" | TaxonomyType;
 type TaxonomyItem = { id: string; slug: string; name: string };
 type Taxonomy = { categories: TaxonomyItem[]; tags: TaxonomyItem[] };
+type ResumeImageView = { src: string; updatedAt: string };
+
+const RESUME_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const RESUME_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
 async function requestJson<T = void>(url: string, method: string, body?: Record<string, string>): Promise<T> {
   const response = await fetch(url, {
@@ -52,7 +57,15 @@ type QaSettings = {
   disabledReason: string | null;
 };
 
-export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { initialTaxonomy: Taxonomy; initialQaSettings: QaSettings }) {
+export function AdminSettingsManager({
+  initialTaxonomy,
+  initialQaSettings,
+  initialResumeImage = null,
+}: {
+  initialTaxonomy: Taxonomy;
+  initialQaSettings: QaSettings;
+  initialResumeImage?: ResumeImageView | null;
+}) {
   const [taxonomy, setTaxonomy] = useState(initialTaxonomy);
   const [selectedTab, setSelectedTab] = useState<SettingsTab>("basic");
   const [selectedType, setSelectedType] = useState<TaxonomyType>("category");
@@ -65,6 +78,10 @@ export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { i
   const [qaSettings, setQaSettings] = useState(initialQaSettings);
   const [qaBusy, setQaBusy] = useState(false);
   const [qaResetOpen, setQaResetOpen] = useState(false);
+  const [resumeImage, setResumeImage] = useState<ResumeImageView | null>(initialResumeImage);
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [resumeDeleteOpen, setResumeDeleteOpen] = useState(false);
+  const resumeFileInput = useRef<HTMLInputElement>(null);
 
   const items = selectedType === "category" ? taxonomy.categories : taxonomy.tags;
   const typeLabel = selectedType === "category" ? "分类" : "标签";
@@ -179,6 +196,56 @@ export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { i
     }
   }
 
+  async function uploadResumeImage(file: File) {
+    if (!RESUME_IMAGE_TYPES.includes(file.type)) {
+      toast.error("简历图片仅支持 JPG、PNG 或 WebP。");
+      return;
+    }
+    if (file.size > RESUME_IMAGE_MAX_BYTES) {
+      toast.error("简历图片单张不能超过 10 MB。");
+      return;
+    }
+    const replacing = Boolean(resumeImage);
+    setResumeBusy(true);
+    try {
+      const form = new FormData();
+      form.set("image", file);
+      const response = await fetch("/api/admin/resume-image", {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        body: form,
+      });
+      const payload = await response.json().catch(() => ({})) as { image?: ResumeImageView | null; error?: string };
+      if (!response.ok) throw new Error(payload.error ?? "简历图片上传失败，请稍后重试。");
+      setResumeImage(payload.image ?? null);
+      toast.success(replacing ? "简历图片已替换。" : "简历图片已上传。");
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "简历图片上传失败，请稍后重试。");
+    } finally {
+      setResumeBusy(false);
+    }
+  }
+
+  function selectResumeImage(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (file) void uploadResumeImage(file);
+  }
+
+  async function deleteResumeImage() {
+    setResumeBusy(true);
+    try {
+      const result = await requestJson<{ image: null }>("/api/admin/resume-image", "DELETE");
+      setResumeImage(result.image);
+      setResumeDeleteOpen(false);
+      toast.success("简历图片已删除。");
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "简历图片删除失败，请稍后重试。");
+    } finally {
+      setResumeBusy(false);
+    }
+  }
+
   return (
     <div className="admin-settings-manager">
       <Tabs
@@ -237,6 +304,41 @@ export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { i
           <label className="form-field"><span className={FORM_LABEL_CLASS}><input defaultChecked={qaSettings.diagnosticLoggingEnabled ?? true} disabled={qaBusy || !qaSettings.databaseAvailable} aria-label="AI 诊断日志" aria-describedby="diagnostic-logging-help" name="diagnosticLoggingEnabled" type="checkbox" /> AI 诊断日志</span><small id="diagnostic-logging-help">由服务端数据库统一控制。关闭后停止 provider、service 和 route 诊断输出，不影响安全错误提示；不记录密钥、Cookie 或问答全文。</small></label>
           <div className="md:col-span-2 flex flex-wrap gap-3"><Button disabled={qaBusy || !qaSettings.databaseAvailable} type="submit">{qaBusy ? "保存中…" : "保存基本设置"}</Button><Button disabled={qaBusy} onClick={() => void refreshStatus()} type="button" variant="neutral">刷新运行状态</Button></div>
         </form>
+        <section aria-labelledby="resume-image-title" className="mt-6 rounded-xl border border-zinc-200 bg-white p-4">
+          <div className="mb-4">
+            <h3 className="font-semibold" id="resume-image-title">简历图片</h3>
+            <p className="form-help">仅保留一张简历图片，支持 JPG、PNG、WebP，单张不超过 10 MB。</p>
+          </div>
+          <input
+            accept="image/jpeg,image/png,image/webp"
+            aria-label="选择简历图片文件"
+            className="sr-only"
+            onChange={selectResumeImage}
+            ref={resumeFileInput}
+            type="file"
+          />
+          {resumeImage ? (
+            <div className="flex flex-wrap items-start gap-5">
+              <div className="flex h-52 w-40 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50">
+                <Image alt="当前简历图片" className="h-full w-full object-contain" height={208} src={resumeImage.src} unoptimized width={160} />
+              </div>
+              <div className="min-w-48 flex-1">
+                <p className="text-sm text-zinc-600">当前已上传一张简历图片。</p>
+                <p className="mt-2 text-sm text-zinc-500">
+                  更新时间：<time dateTime={resumeImage.updatedAt}>{new Date(resumeImage.updatedAt).toLocaleString("zh-CN", { hour12: false })}</time>
+                </p>
+                <div className="mt-4 flex flex-wrap gap-3">
+                  <Button disabled={resumeBusy} onClick={() => resumeFileInput.current?.click()} type="button" variant="neutral">{resumeBusy ? "处理中…" : "替换"}</Button>
+                  <Button disabled={resumeBusy} onClick={() => setResumeDeleteOpen(true)} type="button" variant="danger">删除</Button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <Button disabled={resumeBusy} onClick={() => resumeFileInput.current?.click()} type="button">{resumeBusy ? "上传中…" : "上传简历图片"}</Button>
+            </div>
+          )}
+        </section>
         <h3 className="mt-6 font-semibold">AI 运行状态摘要</h3>
         <dl className="mt-3 grid gap-2 text-sm text-zinc-600 md:grid-cols-2"><StatusRow label="默认思考模式" value={qaSettings.defaultThinkingMode === "enabled" ? "开启" : "关闭"} /><StatusRow label="AI 诊断日志" value={(qaSettings.diagnosticLoggingEnabled ?? true) ? "开启" : "关闭"} /><StatusRow label="数据库问答开关" value={qaSettings.enabled ? "开启" : "关闭"} /><StatusRow label="API Key" value={qaSettings.apiKeyConfigured ? "已配置" : "未配置"} /><StatusRow label="模型 allowlist" value={qaSettings.modelAllowlistValid ? "有效" : "无效"} /><StatusRow label="DeepSeek 数据政策" value={qaSettings.dataPolicyVerified ? "已核验" : "未核验"} /><StatusRow label="数据库" value={qaSettings.databaseAvailable ? "可用" : "不可用"} /><StatusRow label="问答最终可用状态" value={qaSettings.available ? "可用" : "安全关闭"} /><StatusRow label="安全关闭原因" value={qaSettings.disabledReason ?? "无"} /></dl>
       </section> : null}
@@ -259,6 +361,7 @@ export function AdminSettingsManager({ initialTaxonomy, initialQaSettings }: { i
         <dl className="mt-6 grid gap-2 text-sm text-zinc-600 md:grid-cols-2"><StatusRow label="API Key" value={qaSettings.apiKeyConfigured ? "已配置" : "未配置"} /><StatusRow label="模型 allowlist" value={qaSettings.modelAllowlistValid ? "有效" : "无效"} /><StatusRow label="DeepSeek 数据政策" value={qaSettings.dataPolicyVerified ? "已核验" : "未核验"} /><StatusRow label="数据库" value={qaSettings.databaseAvailable ? "可用" : "不可用"} /><StatusRow label="问答最终状态" value={qaSettings.available ? "可用" : qaSettings.disabledReason ?? "安全关闭"} /></dl>
       </section> : null}
       <ConfirmModal confirmLabel="确认重置" message="确定恢复全部 AI 配置的安全默认值吗？问答和默认思考模式将关闭，诊断日志将开启，问答参数也将重置。" onCancel={() => setQaResetOpen(false)} onConfirm={() => void resetQa()} open={qaResetOpen} title="重置 AI 问答设置" />
+      <ConfirmModal busy={resumeBusy} confirmLabel="确认删除" message="确定删除当前简历图片吗？删除后需要重新上传。" onCancel={() => setResumeDeleteOpen(false)} onConfirm={() => void deleteResumeImage()} open={resumeDeleteOpen} title="删除简历图片" />
     </div>
   );
 }

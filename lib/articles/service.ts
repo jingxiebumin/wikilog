@@ -8,6 +8,7 @@ import { findCurrentArticle, getArticleCategories, getArticleFormOptions, listAd
 import { enforceAdminManageRateLimit } from "@/lib/auth/admin-manage-rate-limit";
 import type { RequestMeta } from "@/lib/auth/types";
 import { removeOrQueueArticleImages } from "./image-storage";
+import { isCurrentResumeImage } from "@/lib/admin-settings/resume-image-repository";
 
 const requireAdmin = (actor: Session) => {
   if (actor.role !== "admin" || actor.status !== "active") throw new AuthError("FORBIDDEN", "没有访问权限。");
@@ -74,6 +75,7 @@ export async function discardNewRichTextImages(keys: string[], actorId: string):
 }
 
 export async function canReadArticleImage(storageKey: string, isAdmin: boolean, actorId?: string): Promise<boolean> {
+  if (await isCurrentResumeImage(storageKey)) return true;
   const access = await findArticleImageAccess(storageKey, isAdmin ? actorId : undefined);
   return Boolean(access && (access.published || isAdmin));
 }
