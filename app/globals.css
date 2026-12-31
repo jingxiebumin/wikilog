@@ -1389,6 +1389,13 @@ input:focus-visible {
   color: #ffffff !important;
 }
 
+.site-footer-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  white-space: nowrap;
+}
+
 .page-heading {
   max-width: 680px;
   margin-bottom: 39px;

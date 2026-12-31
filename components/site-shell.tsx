@@ -1,6 +1,5 @@
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowUpRight } from "lucide-react";
 import { SearchDraftProvider, SearchForm } from "@/components/search-form";
 import { SiteNavigation } from "@/components/site-navigation";
 import { BackToTop } from "@/components/back-to-top";
@@ -8,6 +7,8 @@ import { getCurrentSession, publicAuthEnabled } from "@/lib/auth/service";
 
 export async function SiteShell({ children }: { children: React.ReactNode }) {
   const session = await getCurrentSession();
+  const currentYear = new Date().getFullYear();
+  const copyrightYears = currentYear > 2026 ? `2026–${currentYear}` : "2026";
   return (
     <SearchDraftProvider><div className="site-frame">
       <div className="main-column">
@@ -23,9 +24,12 @@ export async function SiteShell({ children }: { children: React.ReactNode }) {
         </header>
         <main className="main-content">{children}</main>
         <footer className="site-footer">
-          <span>© 2026 wikilog</span>
+          <span>© {copyrightYears} wikilog · serena</span>
           <span>写给未来的技术备忘</span>
-          <Link href="/about">联系与说明 <ArrowUpRight aria-hidden="true" size={13} /></Link>
+          <span className="site-footer-links">
+            <a href="https://github.com/jingxiebumin" rel="noreferrer" target="_blank">GitHub ↗</a>
+            <Link href="/about">关于</Link>
+          </span>
         </footer>
         <BackToTop />
       </div>
